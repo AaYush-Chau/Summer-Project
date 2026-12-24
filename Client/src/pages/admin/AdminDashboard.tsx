@@ -1,24 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { useNavigate } from "react-router-dom";
-
 import {
   AlertCircle,
   ArrowRight,
-  Bell,
+  BarChart3,
   CalendarCheck,
   ChevronDown,
-  Activity,
   LogOut,
-  Paintbrush,
   RefreshCw,
-  Briefcase,
-  Sparkles,
   Star,
   UserCheck,
   Users,
-  Wrench,
-  Zap,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -28,29 +21,14 @@ import { getAdminDashboard } from "../../api/admin.api";
 // TYPES & CONSTANTS
 // ==========================================
 
-type MonthlyPoint = {
-  month: string;
-  bookings?: number;
-  users?: number;
-  providers?: number;
-};
-
-type StatusCount = { status: string; count: number };
-type CategoryCount = { service: string; count: number };
-type ActivityItem = { id?: string; message: string; createdAt?: string };
-
-// The four totals are the existing API fields. Everything marked optional is
-// shown ONLY when the backend sends it; otherwise a clear empty state appears.
 interface DashboardData {
   totalUsers: number;
   totalProviders: number;
   totalBookings: number;
   totalReviews: number;
-  monthlyActivity?: MonthlyPoint[];
-  bookingStatus?: StatusCount[];
-  popularServices?: CategoryCount[];
-  recentActivity?: ActivityItem[];
 }
+
+type DashboardMetricKey = keyof DashboardData;
 
 const EMPTY_DATA: DashboardData = {
   totalUsers: 0,
@@ -59,105 +37,351 @@ const EMPTY_DATA: DashboardData = {
   totalReviews: 0,
 };
 
-// Keys the app may use to keep the login session. Logout removes all of them.
-// If your login code stores the token under a different key, add it here.
-const AUTH_STORAGE_KEYS = ["accessToken", "token", "user"];
-const LOGIN_ROUTE = "/login";
-
-const STATUS_META: { key: string; label: string; color: string }[] = [
-  { key: "pending", label: "Pending", color: "#E3A73A" },
-  { key: "accepted", label: "Accepted", color: "#16233B" },
-  { key: "rejected", label: "Rejected", color: "#F26B5E" },
-  { key: "completed", label: "Completed", color: "#10B981" },
-  { key: "cancelled", label: "Cancelled", color: "#9CA3AF" },
+const DASHBOARD_METRICS: {
+  key: DashboardMetricKey;
+  title: string;
+  Icon: LucideIcon;
+  accent: string;
+  gradientStart: string;
+}[] = [
+  {
+    key: "totalUsers",
+    title: "Total Users",
+    Icon: Users,
+    accent: "#365D99",
+    gradientStart: "#A4B8DB",
+  },
+  {
+    key: "totalProviders",
+    title: "Service Providers",
+    Icon: UserCheck,
+    accent: "#C78C1F",
+    gradientStart: "#F0CA75",
+  },
+  {
+    key: "totalBookings",
+    title: "Total Bookings",
+    Icon: CalendarCheck,
+    accent: "#DD685B",
+    gradientStart: "#F2A69D",
+  },
+  {
+    key: "totalReviews",
+    title: "Total Reviews",
+    Icon: Star,
+    accent: "#7865A8",
+    gradientStart: "#B9AADB",
+  },
 ];
-
-const SERIES = [
-  { key: "bookings", label: "Bookings", color: "#16233B" },
-  { key: "users", label: "New users", color: "#E3A73A" },
-  { key: "providers", label: "New providers", color: "#F26B5E" },
-] as const;
 
 const QUICK_ACTIONS: {
   title: string;
   description: string;
   to: string;
   Icon: LucideIcon;
+  accent: string;
 }[] = [
   {
-    title: "Manage Users",
-    description: "View and manage registered customers.",
+    title: "View Users",
+    description: "View registered customers.",
     to: "/admin/users",
     Icon: Users,
+    accent: "#365D99",
   },
   {
-    title: "Manage Providers",
-    description: "View and manage service providers.",
+    title: "View Providers",
+    description: "View service providers.",
     to: "/admin/providers",
     Icon: UserCheck,
+    accent: "#C78C1F",
   },
   {
-    title: "Manage Bookings",
+    title: "View Bookings",
     description: "Monitor customer service bookings.",
     to: "/admin/bookings",
     Icon: CalendarCheck,
+    accent: "#DD685B",
   },
   {
-    title: "Manage Reviews",
+    title: "View Reviews",
     description: "Monitor customer reviews.",
     to: "/admin/reviews",
     Icon: Star,
+    accent: "#7865A8",
   },
 ];
 
+const AUTH_STORAGE_KEYS = [
+  "access_token",
+  "accessToken",
+  "token",
+  "refresh_token",
+  "user",
+];
+
+const LOGIN_ROUTE = "/login";
+const LOGOUT_REDIRECT_DELAY_MS = 1200;
+const EXIT_ANIMATION_MS = 160;
+
+const CHART_HEIGHT = 306;
+const CHART_PLOT_TOP = 36;
+const CHART_PLOT_BOTTOM = 64;
+const CHART_PLOT_HEIGHT =
+  CHART_HEIGHT - CHART_PLOT_TOP - CHART_PLOT_BOTTOM;
+
+const DASHBOARD_CSS = `
+.sk-dashboard-bg {
+  background:
+    radial-gradient(ellipse at 5% 0%, rgba(227, 167, 58, 0.12), transparent 38rem),
+    radial-gradient(ellipse at 100% 12%, rgba(77, 102, 153, 0.10), transparent 34rem),
+    #F5F7FB;
+}
+.sk-shimmer {
+  background: #EEF1F6;
+  border-radius: 0.6rem;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sk-fade-up {
+    animation: sk-fade-up 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .sk-pop-in {
+    animation: sk-pop-in 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .sk-pop-out {
+    animation: sk-pop-out 0.15s ease-in both;
+  }
+  .sk-overlay-in {
+    animation: sk-overlay-in 0.18s ease-out both;
+  }
+  .sk-overlay-out {
+    animation: sk-overlay-out 0.15s ease-in both;
+  }
+  .sk-bar-grow {
+    transform-origin: bottom;
+    animation: sk-bar-grow 0.8s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .sk-shimmer {
+    background: linear-gradient(90deg, #EEF1F6 25%, #F8FAFC 50%, #EEF1F6 75%);
+    background-size: 200% 100%;
+    animation: sk-shimmer 1.4s linear infinite;
+  }
+}
+@keyframes sk-fade-up {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes sk-pop-in {
+  from { opacity: 0; transform: translateY(-6px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes sk-pop-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(-6px) scale(0.97); }
+}
+@keyframes sk-overlay-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes sk-overlay-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes sk-bar-grow {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
+}
+@keyframes sk-shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+`;
+
+// ==========================================
+// DATA HELPERS
+// ==========================================
+
 const toNumber = (value: unknown): number => {
-  const n = Number(value);
-  return Number.isFinite(n) ? n : 0;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : 0;
 };
 
-const asArray = <T,>(value: unknown): T[] | undefined =>
-  Array.isArray(value) ? (value as T[]) : undefined;
-
-// Safely turns whatever the API returned into a DashboardData
 const normalizeDashboard = (raw: unknown): DashboardData => {
-  const r = (raw && typeof raw === "object" ? raw : {}) as Record<
-    string,
-    unknown
-  >;
+  const record =
+    raw && typeof raw === "object"
+      ? (raw as Record<string, unknown>)
+      : {};
+
   return {
-    totalUsers: toNumber(r.totalUsers),
-    totalProviders: toNumber(r.totalProviders),
-    totalBookings: toNumber(r.totalBookings),
-    totalReviews: toNumber(r.totalReviews),
-    monthlyActivity: asArray<MonthlyPoint>(r.monthlyActivity),
-    bookingStatus: asArray<StatusCount>(r.bookingStatus),
-    popularServices: asArray<CategoryCount>(r.popularServices),
-    recentActivity: asArray<ActivityItem>(r.recentActivity),
+    totalUsers: toNumber(record.totalUsers),
+    totalProviders: toNumber(record.totalProviders),
+    totalBookings: toNumber(record.totalBookings),
+    totalReviews: toNumber(record.totalReviews),
   };
 };
 
-const serviceIcon = (name: string): LucideIcon => {
-  const n = name.toLowerCase();
-  if (n.includes("plumb")) return Wrench;
-  if (n.includes("electr")) return Zap;
-  if (n.includes("clean")) return Sparkles;
-  if (n.includes("paint")) return Paintbrush;
-  return Briefcase;
-};
+const clearClientSession = () => {
+  AUTH_STORAGE_KEYS.forEach((key) => {
+    try {
+      localStorage.removeItem(key);
+      sessionStorage.removeItem(key);
+    } catch {
+      // Storage may be blocked by the browser.
+    }
+  });
 
-const formatDate = (iso?: string): string | null => {
-  if (!iso) return null;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
+  try {
+    localStorage.clear();
+  } catch {
+    // Storage may be blocked by the browser.
+  }
+
+  try {
+    sessionStorage.clear();
+  } catch {
+    // Storage may be blocked by the browser.
+  }
+
+  document.cookie.split(";").forEach((cookie) => {
+    const name = cookie.split("=")[0]?.trim();
+
+    if (name) {
+      document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
+    }
   });
 };
 
 // ==========================================
-// SHARED PIECES
+// HOOKS
+// ==========================================
+
+const usePrefersReducedMotion = () => {
+  const [reduce, setReduce] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return;
+    }
+
+    const mediaQuery = window.matchMedia(
+      "(prefers-reduced-motion: reduce)"
+    );
+    const onChange = () => setReduce(mediaQuery.matches);
+
+    mediaQuery.addEventListener("change", onChange);
+
+    return () => mediaQuery.removeEventListener("change", onChange);
+  }, []);
+
+  return reduce;
+};
+
+const useCountUp = (target: number, enabled: boolean) => {
+  const reduceMotion = usePrefersReducedMotion();
+  const [value, setValue] = useState(0);
+
+  useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+
+    if (reduceMotion) {
+      setValue(target);
+      return;
+    }
+
+    const duration = 900;
+    const start = performance.now();
+    let frame = 0;
+
+    const tick = (now: number) => {
+      const progress = Math.min((now - start) / duration, 1);
+      const eased = 1 - Math.pow(1 - progress, 3);
+
+      setValue(Math.round(target * eased));
+
+      if (progress < 1) {
+        frame = requestAnimationFrame(tick);
+      }
+    };
+
+    frame = requestAnimationFrame(tick);
+
+    return () => cancelAnimationFrame(frame);
+  }, [target, enabled, reduceMotion]);
+
+  return value;
+};
+
+const useDisclosure = (open: boolean) => {
+  const reduceMotion = usePrefersReducedMotion();
+  const [rendered, setRendered] = useState(open);
+
+  useEffect(() => {
+    if (open) {
+      setRendered(true);
+      return;
+    }
+
+    if (!rendered) {
+      return;
+    }
+
+    const timeout = window.setTimeout(
+      () => setRendered(false),
+      reduceMotion ? 0 : EXIT_ANIMATION_MS
+    );
+
+    return () => window.clearTimeout(timeout);
+  }, [open, rendered, reduceMotion]);
+
+  return {
+    visible: open || rendered,
+    closing: !open && rendered,
+  };
+};
+
+const useClickOutside = (
+  ref: RefObject<HTMLElement | null>,
+  onOutside: () => void,
+  active: boolean
+) => {
+  useEffect(() => {
+    if (!active) {
+      return;
+    }
+
+    const handleMouseDown = (event: MouseEvent) => {
+      if (ref.current && !ref.current.contains(event.target as Node)) {
+        onOutside();
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onOutside();
+      }
+    };
+
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [ref, onOutside, active]);
+};
+
+// ==========================================
+// SHARED COMPONENTS
 // ==========================================
 
 const Panel = ({
@@ -165,73 +389,34 @@ const Panel = ({
   subtitle,
   children,
   className = "",
+  delay = 0,
 }: {
   title: string;
   subtitle?: string;
   children: ReactNode;
   className?: string;
+  delay?: number;
 }) => (
   <section
-    className={`rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6 ${className}`}
+    className={`sk-fade-up min-w-0 rounded-3xl border border-white/80 bg-white/90 p-5 shadow-xl shadow-slate-900/5 ring-1 ring-slate-900/[0.03] backdrop-blur sm:p-7 ${className}`}
+    style={{ animationDelay: `${delay}ms` }}
   >
-    <h2 className="text-base font-bold text-[#16233B] sm:text-lg">{title}</h2>
-    {subtitle && <p className="mt-0.5 text-sm text-[#6B7280]">{subtitle}</p>}
-    <div className="mt-5">{children}</div>
+    <header>
+      <h2 className="text-lg font-bold tracking-tight text-[#16233B] sm:text-xl">
+        {title}
+      </h2>
+      {subtitle && (
+        <p className="mt-1 text-sm text-slate-500">{subtitle}</p>
+      )}
+    </header>
+
+    <div className="mt-6">{children}</div>
   </section>
 );
 
-const EmptyState = ({
-  Icon,
-  title,
-  message,
-}: {
-  Icon: LucideIcon;
-  title: string;
-  message: string;
-}) => (
-  <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-gray-200 bg-[#F7F4EE]/50 px-4 py-10 text-center">
-    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white text-[#E3A73A] shadow-sm">
-      <Icon size={20} aria-hidden="true" />
-    </span>
-    <p className="mt-3 text-sm font-semibold text-[#16233B]">{title}</p>
-    <p className="mt-1 max-w-xs text-xs text-[#6B7280]">{message}</p>
-  </div>
-);
-
-const Skeleton = ({ className = "" }: { className?: string }) => (
-  <div
-    className={`animate-pulse rounded-lg bg-gray-200/80 ${className}`}
-    aria-hidden="true"
-  />
-);
-
 // ==========================================
-// HEADER (date, notifications, profile, refresh, logout)
+// HEADER
 // ==========================================
-
-const useClickOutside = (
-  ref: React.RefObject<HTMLElement | null>,
-  onOutside: () => void,
-  active: boolean
-) => {
-  useEffect(() => {
-    if (!active) return;
-    const handle = (event: MouseEvent) => {
-      if (ref.current && !ref.current.contains(event.target as Node)) {
-        onOutside();
-      }
-    };
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onOutside();
-    };
-    document.addEventListener("mousedown", handle);
-    document.addEventListener("keydown", handleKey);
-    return () => {
-      document.removeEventListener("mousedown", handle);
-      document.removeEventListener("keydown", handleKey);
-    };
-  }, [ref, onOutside, active]);
-};
 
 const DashboardHeader = ({
   refreshing,
@@ -242,117 +427,120 @@ const DashboardHeader = ({
   onRefresh: () => void;
   onLogout: () => void;
 }) => {
-  const [bellOpen, setBellOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const bellRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  useClickOutside(bellRef, () => setBellOpen(false), bellOpen);
-  useClickOutside(menuRef, () => setMenuOpen(false), menuOpen);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
 
-  const today = new Date().toLocaleDateString("en-US", {
+  useClickOutside(menuRef, closeMenu, menuOpen);
+
+  const menu = useDisclosure(menuOpen);
+
+  const now = new Date();
+  const today = now.toLocaleDateString("en-US", {
     weekday: "long",
     month: "long",
     day: "numeric",
     year: "numeric",
   });
 
+  const hour = now.getHours();
+  const greeting =
+    hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+
   return (
-    <header className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-      <div className="min-w-0">
-        <p className="text-sm font-semibold text-[#E3A73A]">
-          Welcome back, Admin
+    <header className="sk-fade-up mb-8 flex items-start justify-between gap-4">
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-semibold tracking-wide text-[#A87518]">
+          {greeting}, Admin
         </p>
+
         <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#16233B] sm:text-3xl">
           Dashboard Overview
         </h1>
-        <p className="mt-1.5 text-sm text-[#6B7280]">
-          Monitor and manage your GharSewa platform.
+
+        <p className="mt-1.5 text-sm text-slate-500">
+          Monitor and manage your SewaKhoj platform.
         </p>
-        <p className="mt-1 text-xs text-[#6B7280]">{today}</p>
+
+        <span className="mt-4 inline-flex max-w-full items-center gap-2 rounded-full border border-slate-200/80 bg-white/80 px-3 py-1.5 text-xs font-medium text-slate-600 shadow-sm">
+          <CalendarCheck
+            size={14}
+            aria-hidden="true"
+            className="shrink-0 text-[#C78C1F]"
+          />
+          <span>{today}</span>
+        </span>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+      <div className="flex shrink-0 items-center gap-2">
         <button
           type="button"
           onClick={onRefresh}
           disabled={refreshing}
-          className="inline-flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-sm font-semibold text-[#16233B] shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-gray-300 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E3A73A] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0"
+          aria-label="Refresh dashboard"
+          title="Refresh dashboard"
+          className="group inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-[#16233B] shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C78C1F] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0 motion-reduce:transform-none motion-reduce:transition-none sm:px-3.5"
         >
           <RefreshCw
             size={16}
             aria-hidden="true"
-            className={refreshing ? "animate-spin" : ""}
+            className={
+              refreshing
+                ? "animate-spin motion-reduce:animate-none"
+                : "transition-transform duration-500 group-hover:rotate-180 motion-reduce:transition-none"
+            }
           />
-          Refresh
+          <span className="hidden sm:inline">Refresh</span>
         </button>
 
-        {/* Notifications */}
-        <div className="relative" ref={bellRef}>
-          <button
-            type="button"
-            onClick={() => {
-              setBellOpen((v) => !v);
-              setMenuOpen(false);
-            }}
-            aria-label="Notifications"
-            aria-expanded={bellOpen}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-gray-200 bg-white text-[#16233B] shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-gray-300 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E3A73A]"
-          >
-            <Bell size={18} aria-hidden="true" />
-          </button>
-          {bellOpen && (
-            <div className="absolute right-0 z-30 mt-2 w-64 rounded-xl border border-gray-200 bg-white p-4 text-center shadow-lg">
-              <p className="text-sm font-semibold text-[#16233B]">
-                No new notifications
-              </p>
-              <p className="mt-1 text-xs text-[#6B7280]">
-                You're all caught up.
-              </p>
-            </div>
-          )}
-        </div>
-
-        {/* Profile */}
         <div className="relative" ref={menuRef}>
           <button
             type="button"
-            onClick={() => {
-              setMenuOpen((v) => !v);
-              setBellOpen(false);
-            }}
+            onClick={() => setMenuOpen((value) => !value)}
             aria-haspopup="menu"
             aria-expanded={menuOpen}
-            className="inline-flex items-center gap-2 rounded-xl border border-gray-200 bg-white py-1.5 pl-1.5 pr-2.5 shadow-sm transition-all duration-200 hover:border-gray-300 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E3A73A]"
+            className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white py-1.5 pl-1.5 pr-2.5 shadow-sm transition-all duration-200 hover:border-slate-300 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C78C1F] active:scale-[0.98] motion-reduce:transform-none motion-reduce:transition-none"
           >
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#16233B] text-sm font-bold text-white">
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-[#16233B] to-[#40577F] text-sm font-bold text-white shadow-inner">
               A
             </span>
+
             <span className="hidden text-sm font-semibold text-[#16233B] sm:inline">
               Admin
             </span>
+
             <ChevronDown
               size={14}
               aria-hidden="true"
-              className={`text-gray-400 transition-transform duration-200 ${
+              className={`text-slate-400 transition-transform duration-200 ${
                 menuOpen ? "rotate-180" : ""
               }`}
             />
           </button>
-          {menuOpen && (
+
+          {menu.visible && (
             <div
               role="menu"
-              className="absolute right-0 z-30 mt-2 w-48 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-lg"
+              className={`absolute right-0 z-30 mt-2 w-52 origin-top-right overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-900/10 ${
+                menu.closing ? "sk-pop-out" : "sk-pop-in"
+              }`}
             >
-              <div className="border-b border-gray-100 px-4 py-3">
+              <div className="border-b border-slate-100 bg-slate-50/80 px-4 py-3">
                 <p className="text-sm font-semibold text-[#16233B]">Admin</p>
-                <p className="text-xs text-[#6B7280]">Administrator</p>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Administrator
+                </p>
               </div>
+
               <button
                 type="button"
                 role="menuitem"
-                onClick={onLogout}
-                className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm font-medium text-[#F26B5E] transition-colors hover:bg-[#F26B5E]/10 focus:outline-none focus-visible:bg-[#F26B5E]/10"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onLogout();
+                }}
+                className="flex w-full items-center gap-2 px-4 py-3 text-left text-sm font-semibold text-[#D95E52] transition-colors hover:bg-rose-50 focus:outline-none focus-visible:bg-rose-50 motion-reduce:transition-none"
               >
                 <LogOut size={16} aria-hidden="true" />
                 Logout
@@ -360,20 +548,474 @@ const DashboardHeader = ({
             </div>
           )}
         </div>
-
-        {/* Visible logout button */}
-        <button
-          type="button"
-          onClick={onLogout}
-          className="inline-flex items-center gap-2 rounded-xl bg-[#16233B] px-4 py-2 text-sm font-semibold text-white shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#F26B5E] hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E3A73A] focus-visible:ring-offset-2"
-        >
-          <LogOut size={16} aria-hidden="true" />
-          Logout
-        </button>
       </div>
     </header>
   );
 };
+
+// ==========================================
+// TOTALS BAR CHART
+// ==========================================
+
+const ChartSkeleton = () => (
+  <div
+    role="status"
+    aria-label="Loading platform totals"
+    className="animate-pulse motion-reduce:animate-none"
+  >
+    <div className="mb-5 flex items-center justify-between gap-4">
+      <div className="sk-shimmer h-4 w-36" />
+      <div className="sk-shimmer h-7 w-24 rounded-full" />
+    </div>
+
+    <div className="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-3 sm:gap-4">
+      <div
+        aria-hidden="true"
+        className="flex flex-col justify-between text-right"
+        style={{ height: `${CHART_HEIGHT}px` }}
+      >
+        {Array.from({ length: 5 }, (_, index) => (
+          <span key={index} className="sk-shimmer ml-auto h-3 w-7" />
+        ))}
+      </div>
+
+      <div
+        aria-hidden="true"
+        className="relative"
+        style={{ height: `${CHART_HEIGHT}px` }}
+      >
+        <div
+          className="absolute inset-x-0 flex flex-col justify-between"
+          style={{
+            top: `${CHART_PLOT_TOP}px`,
+            bottom: `${CHART_PLOT_BOTTOM}px`,
+          }}
+        >
+          {Array.from({ length: 5 }, (_, index) => (
+            <span key={index} className="h-px w-full bg-slate-100" />
+          ))}
+        </div>
+
+        <div
+          className="absolute inset-x-0 flex items-end justify-around gap-2"
+          style={{
+            top: `${CHART_PLOT_TOP}px`,
+            bottom: `${CHART_PLOT_BOTTOM}px`,
+          }}
+        >
+          {DASHBOARD_METRICS.map((metric) => (
+            <span
+              key={metric.key}
+              className="sk-shimmer h-[34%] w-[13%] max-w-[88px] rounded-t-xl"
+            />
+          ))}
+        </div>
+
+        <div className="absolute inset-x-0 bottom-0 flex h-12 items-end justify-around gap-2">
+          {DASHBOARD_METRICS.map((metric) => (
+            <span
+              key={metric.key}
+              className="sk-shimmer h-3 w-12 max-w-full"
+            />
+          ))}
+        </div>
+      </div>
+    </div>
+  </div>
+);
+
+const MetricTooltip = ({
+  title,
+  value,
+  alignment,
+  bottom,
+}: {
+  title: string;
+  value: number;
+  alignment: string;
+  bottom: number;
+}) => (
+  <span
+    aria-hidden="true"
+    className={`pointer-events-none absolute z-30 w-max max-w-[10rem] -translate-y-1 rounded-xl border border-slate-700 bg-[#16233B] px-3 py-2 text-left text-white opacity-0 shadow-xl transition-all duration-150 group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:translate-y-0 group-focus-within:opacity-100 motion-reduce:transition-none ${alignment}`}
+    style={{ bottom: `${bottom}px` }}
+  >
+    <span className="block truncate text-[11px] font-medium text-slate-300">
+      {title}
+    </span>
+    <span className="mt-0.5 block text-xs font-semibold">
+      {value.toLocaleString()} total
+    </span>
+  </span>
+);
+
+const TotalsBarChart = ({
+  data,
+  loading,
+  delay,
+}: {
+  data: DashboardData;
+  loading: boolean;
+  delay: number;
+}) => {
+  const metrics = DASHBOARD_METRICS.map((metric) => ({
+    ...metric,
+    value: data[metric.key],
+  }));
+
+  const maximumValue = metrics.reduce(
+    (maximum, metric) => Math.max(maximum, metric.value),
+    0
+  );
+
+  const chartMaximum = Math.max(
+    4,
+    Math.ceil(maximumValue / 4) * 4
+  );
+
+  const ticks = Array.from(
+    { length: 5 },
+    (_, index) => chartMaximum - index * (chartMaximum / 4)
+  );
+
+  return (
+    <Panel
+      title="Platform Overview"
+      subtitle="Compare current totals across your platform."
+      delay={delay}
+    >
+      {loading ? (
+        <ChartSkeleton />
+      ) : (
+        <>
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex items-center gap-2.5">
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#16233B]/[0.06] text-[#365D99]">
+                <BarChart3 size={17} aria-hidden="true" />
+              </span>
+              <span className="text-sm font-semibold text-slate-700">
+                Current platform totals
+              </span>
+            </div>
+
+            <span className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-600">
+              <span
+                className="h-2 w-2 rounded-full bg-[#C78C1F]"
+                aria-hidden="true"
+              />
+              {metrics.length} metrics
+            </span>
+          </div>
+
+          <div className="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-3 sm:gap-4">
+            <div
+              aria-hidden="true"
+              className="relative text-right text-[10px] font-medium tabular-nums text-slate-400"
+              style={{ height: `${CHART_HEIGHT}px` }}
+            >
+              {ticks.map((tick, index) => {
+                const top =
+                  CHART_PLOT_TOP +
+                  (index / 4) * CHART_PLOT_HEIGHT;
+
+                return (
+                  <span
+                    key={`${index}-${tick}`}
+                    className="absolute right-0 -translate-y-1/2"
+                    style={{ top: `${top}px` }}
+                  >
+                    {Math.round(tick).toLocaleString()}
+                  </span>
+                );
+              })}
+            </div>
+
+            <div
+              className="relative"
+              style={{ height: `${CHART_HEIGHT}px` }}
+            >
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0"
+              >
+                {ticks.map((tick, index) => {
+                  const top =
+                    CHART_PLOT_TOP +
+                    (index / 4) * CHART_PLOT_HEIGHT;
+
+                  return (
+                    <span
+                      key={`${index}-${tick}`}
+                      className={`absolute inset-x-0 border-t ${
+                        index === ticks.length - 1
+                          ? "border-slate-300"
+                          : "border-dashed border-slate-200/90"
+                      }`}
+                      style={{ top: `${top}px` }}
+                    />
+                  );
+                })}
+              </div>
+
+              <div
+                role="list"
+                aria-label="Current platform totals bar chart"
+                className="absolute inset-x-0 z-10 flex items-end gap-2 sm:gap-3"
+                style={{
+                  top: `${CHART_PLOT_TOP}px`,
+                  bottom: `${CHART_PLOT_BOTTOM}px`,
+                }}
+              >
+                {metrics.map((metric, index) => {
+                  const barHeightPercent =
+                    (metric.value / chartMaximum) * 100;
+                  const barHeightPixels =
+                    (barHeightPercent / 100) * CHART_PLOT_HEIGHT;
+
+                  const tooltipBottom = Math.min(
+                    barHeightPixels + 10,
+                    CHART_PLOT_HEIGHT - 52
+                  );
+
+                  const tooltipAlignment =
+                    index === 0
+                      ? "left-0"
+                      : index === metrics.length - 1
+                        ? "right-0"
+                        : "left-1/2 -translate-x-1/2";
+
+                  return (
+                    <div
+                      key={metric.key}
+                      role="listitem"
+                      aria-label={`${metric.title}: ${metric.value.toLocaleString()}`}
+                      title={`${metric.title}: ${metric.value.toLocaleString()}`}
+                      className="group relative flex h-full min-w-0 flex-1 justify-center rounded-lg outline-none"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute left-1/2 z-20 -translate-x-1/2 whitespace-nowrap text-[11px] font-bold tabular-nums text-[#16233B] transition-colors group-hover:text-[#A87518] sm:text-xs motion-reduce:transition-none"
+                        style={{
+                          bottom: `${barHeightPixels + 5}px`,
+                        }}
+                      >
+                        {metric.value.toLocaleString()}
+                      </span>
+
+                      <span
+                        aria-hidden="true"
+                        className="sk-bar-grow absolute inset-x-0 bottom-0 mx-auto w-[56%] max-w-[88px] rounded-t-[11px] shadow-sm transition-[filter,box-shadow] duration-200 group-hover:brightness-110 group-hover:shadow-md motion-reduce:transition-none"
+                        style={{
+                          height: `${barHeightPixels}px`,
+                          backgroundImage: `linear-gradient(180deg, ${metric.gradientStart} 0%, ${metric.accent} 100%)`,
+                          animationDelay: `${index * 70}ms`,
+                        }}
+                      />
+
+                      <MetricTooltip
+                        title={metric.title}
+                        value={metric.value}
+                        alignment={tooltipAlignment}
+                        bottom={tooltipBottom}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div
+                aria-hidden="true"
+                className="absolute inset-x-0 bottom-0 flex h-12 items-end gap-2 sm:gap-3"
+              >
+                {metrics.map((metric) => (
+                  <span
+                    key={metric.key}
+                    className="min-w-0 flex-1 px-0.5 text-center text-[10px] font-medium leading-tight text-slate-500 sm:text-xs sm:leading-4"
+                  >
+                    {metric.title}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+    </Panel>
+  );
+};
+
+// ==========================================
+// QUICK ACTIONS
+// ==========================================
+
+const QuickActions = ({
+  onNavigate,
+  delay,
+}: {
+  onNavigate: (to: string) => void;
+  delay: number;
+}) => (
+  <Panel
+    title="Quick Administration Actions"
+    subtitle="Go directly to the main areas of the platform."
+    delay={delay}
+  >
+    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {QUICK_ACTIONS.map(
+        ({ title, description, to, Icon, accent }, index) => (
+          <button
+            key={to}
+            type="button"
+            onClick={() => onNavigate(to)}
+            className="sk-fade-up group relative flex min-h-[210px] flex-col items-start overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-5 text-left shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-slate-300 hover:shadow-xl hover:shadow-slate-900/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C78C1F] active:scale-[0.99] motion-reduce:transform-none motion-reduce:transition-none"
+            style={{ animationDelay: `${delay + index * 60}ms` }}
+          >
+            <span
+              className="flex h-11 w-11 items-center justify-center rounded-xl shadow-inner transition-transform duration-300 group-hover:scale-110 motion-reduce:transition-none"
+              style={{
+                backgroundColor: `${accent}16`,
+                color: accent,
+              }}
+            >
+              <Icon size={20} aria-hidden="true" />
+            </span>
+
+            <h3 className="mt-4 font-semibold text-[#16233B]">{title}</h3>
+
+            <p className="mt-1 flex-1 text-sm leading-6 text-slate-500">
+              {description}
+            </p>
+
+            <span className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-[#D95E52]">
+              Open
+              <ArrowRight
+                size={15}
+                aria-hidden="true"
+                className="transition-transform duration-300 group-hover:translate-x-1.5 motion-reduce:transition-none"
+              />
+            </span>
+
+            <span
+              aria-hidden="true"
+              className="absolute inset-x-0 bottom-0 h-1 origin-left scale-x-0 transition-transform duration-300 group-hover:scale-x-100 motion-reduce:transition-none"
+              style={{ backgroundColor: accent }}
+            />
+          </button>
+        )
+      )}
+    </div>
+  </Panel>
+);
+
+// ==========================================
+// LOGOUT CONFIRMATION + TOAST
+// ==========================================
+
+const LogoutConfirmDialog = ({
+  open,
+  onCancel,
+  onConfirm,
+}: {
+  open: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) => {
+  const { visible, closing } = useDisclosure(open);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+
+    cancelRef.current?.focus();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onCancel();
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [open, onCancel]);
+
+  if (!visible) {
+    return null;
+  }
+
+  return (
+    <div
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-[#16233B]/45 px-4 backdrop-blur-sm ${
+        closing ? "sk-overlay-out" : "sk-overlay-in"
+      }`}
+      onClick={onCancel}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="logout-title"
+        aria-describedby="logout-description"
+        className={`w-full max-w-sm rounded-3xl border border-white/80 bg-white p-6 shadow-2xl shadow-slate-950/20 ${
+          closing ? "sk-pop-out" : "sk-pop-in"
+        }`}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-50 text-[#D95E52]">
+          <LogOut size={21} aria-hidden="true" />
+        </span>
+
+        <h2
+          id="logout-title"
+          className="mt-5 text-lg font-bold tracking-tight text-[#16233B]"
+        >
+          Log out?
+        </h2>
+
+        <p
+          id="logout-description"
+          className="mt-2 text-sm leading-6 text-slate-500"
+        >
+          You will need to sign in again to access the admin dashboard.
+        </p>
+
+        <div className="mt-7 flex justify-end gap-3">
+          <button
+            ref={cancelRef}
+            type="button"
+            onClick={onCancel}
+            className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-[#16233B] transition-colors hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C78C1F] motion-reduce:transition-none"
+          >
+            Cancel
+          </button>
+
+          <button
+            type="button"
+            onClick={onConfirm}
+            className="rounded-xl bg-[#D95E52] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-[#C84D42] hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C78C1F] focus-visible:ring-offset-2 active:scale-[0.98] motion-reduce:transform-none motion-reduce:transition-none"
+          >
+            Log out
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const Toast = ({ message }: { message: string }) => (
+  <div
+    role="status"
+    aria-live="polite"
+    className="sk-fade-up fixed bottom-5 right-5 z-50 flex items-center gap-2.5 rounded-xl bg-[#16233B] px-4 py-3 text-sm font-semibold text-white shadow-xl shadow-slate-900/20 sm:bottom-6 sm:right-6"
+  >
+    <span
+      className="h-2 w-2 rounded-full bg-emerald-400"
+      aria-hidden="true"
+    />
+    {message}
+  </div>
+);
 
 // ==========================================
 // STAT CARDS
@@ -383,415 +1025,70 @@ const StatCard = ({
   title,
   value,
   Icon,
+  accent,
   loading,
+  delay,
 }: {
   title: string;
   value: number;
   Icon: LucideIcon;
+  accent: string;
   loading: boolean;
-}) => (
-  <div className="group rounded-2xl border border-gray-200 bg-white p-5 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md sm:p-6">
-    <div className="flex items-center justify-between gap-3">
-      <div className="min-w-0">
-        <p className="text-sm text-[#6B7280]">{title}</p>
-        {loading ? (
-          <Skeleton className="mt-3 h-8 w-20" />
-        ) : (
-          <p className="mt-2 text-3xl font-bold tabular-nums text-[#16233B]">
-            {value.toLocaleString()}
-          </p>
-        )}
-      </div>
-      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#F7F4EE] text-[#E3A73A] transition-colors duration-300 group-hover:bg-[#E3A73A] group-hover:text-white">
-        <Icon size={22} aria-hidden="true" />
-      </span>
-    </div>
-  </div>
-);
-
-// ==========================================
-// CHARTS (plain SVG / CSS, no extra dependencies)
-// ==========================================
-
-const analyticsNotConnected = (
-  Icon: LucideIcon,
-  title: string,
-  field: string
-) => (
-  <EmptyState
-    Icon={Icon}
-    title={title}
-    message={`Analytics API not connected yet. Return "${field}" from getAdminDashboard() to show this chart.`}
-  />
-);
-
-const BookingAnalytics = ({ data }: { data?: MonthlyPoint[] }) => {
-  const points = (data ?? []).filter((p) => p && p.month);
-  const hasData = points.some((p) => toNumber(p.bookings) > 0);
+  delay: number;
+}) => {
+  const display = useCountUp(value, !loading);
 
   return (
-    <Panel
-      title="Booking Analytics"
-      subtitle="Monthly booking volume"
-      className="lg:col-span-2"
+    <article
+      className="sk-fade-up group relative overflow-hidden rounded-3xl border border-white/80 bg-white p-5 shadow-lg shadow-slate-900/5 ring-1 ring-slate-900/[0.03] transition-all duration-300 hover:-translate-y-1 hover:shadow-xl hover:shadow-slate-900/10 motion-reduce:transform-none motion-reduce:transition-none sm:p-6"
+      style={{
+        animationDelay: `${delay}ms`,
+        backgroundImage: `linear-gradient(145deg, #ffffff 58%, ${accent}12 100%)`,
+      }}
     >
-      {!data ? (
-        analyticsNotConnected(
-          CalendarCheck,
-          "No booking analytics",
-          "monthlyActivity"
-        )
-      ) : !hasData ? (
-        <EmptyState
-          Icon={CalendarCheck}
-          title="No bookings recorded"
-          message="Monthly booking activity will appear here once bookings are made."
-        />
-      ) : (
-        (() => {
-          const max = Math.max(...points.map((p) => toNumber(p.bookings)), 1);
-          return (
-            <div
-              className="flex h-56 items-end gap-2 sm:gap-3"
-              role="img"
-              aria-label="Bar chart of monthly bookings"
-            >
-              {points.map((p) => {
-                const value = toNumber(p.bookings);
-                const height = (value / max) * 100;
-                return (
-                  <div
-                    key={p.month}
-                    className="group flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-2"
-                    title={`${p.month}: ${value} bookings`}
-                  >
-                    <span className="text-[11px] font-semibold tabular-nums text-[#16233B] opacity-0 transition-opacity group-hover:opacity-100">
-                      {value}
-                    </span>
-                    <div
-                      className="w-full max-w-[44px] rounded-t-lg bg-[#16233B] transition-colors duration-200 group-hover:bg-[#E3A73A]"
-                      style={{ height: `${Math.max(height, 2)}%` }}
-                    />
-                    <span className="w-full truncate text-center text-[11px] text-[#6B7280]">
-                      {p.month}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          );
-        })()
-      )}
-    </Panel>
-  );
-};
-
-const BookingStatusChart = ({ data }: { data?: StatusCount[] }) => {
-  const rows = STATUS_META.map((meta) => ({
-    ...meta,
-    count: toNumber(
-      data?.find((d) => d.status?.toLowerCase() === meta.key)?.count
-    ),
-  }));
-  const total = rows.reduce((sum, r) => sum + r.count, 0);
-
-  const radius = 52;
-  const circumference = 2 * Math.PI * radius;
-  let offset = 0;
-
-  return (
-    <Panel title="Booking Status" subtitle="Current distribution">
-      {!data ? (
-        analyticsNotConnected(Activity, "No status data", "bookingStatus")
-      ) : total === 0 ? (
-        <EmptyState
-          Icon={Activity}
-          title="No bookings yet"
-          message="Status distribution will appear once bookings exist."
-        />
-      ) : (
-        <div className="flex flex-col items-center gap-5">
-          <div className="relative h-40 w-40">
-            <svg
-              viewBox="0 0 140 140"
-              className="h-full w-full -rotate-90"
-              role="img"
-              aria-label="Donut chart of booking statuses"
-            >
-              <circle
-                cx="70"
-                cy="70"
-                r={radius}
-                fill="none"
-                stroke="#F3F4F6"
-                strokeWidth="16"
-              />
-              {rows
-                .filter((r) => r.count > 0)
-                .map((r) => {
-                  const length = (r.count / total) * circumference;
-                  const circle = (
-                    <circle
-                      key={r.key}
-                      cx="70"
-                      cy="70"
-                      r={radius}
-                      fill="none"
-                      stroke={r.color}
-                      strokeWidth="16"
-                      strokeDasharray={`${length} ${circumference - length}`}
-                      strokeDashoffset={-offset}
-                    >
-                      <title>{`${r.label}: ${r.count}`}</title>
-                    </circle>
-                  );
-                  offset += length;
-                  return circle;
-                })}
-            </svg>
-            <div className="absolute inset-0 flex flex-col items-center justify-center">
-              <span className="text-2xl font-bold tabular-nums text-[#16233B]">
-                {total.toLocaleString()}
-              </span>
-              <span className="text-[11px] text-[#6B7280]">Bookings</span>
-            </div>
-          </div>
-
-          <ul className="w-full space-y-2">
-            {rows.map((r) => (
-              <li
-                key={r.key}
-                className="flex items-center justify-between text-sm"
-              >
-                <span className="inline-flex items-center gap-2 text-[#6B7280]">
-                  <span
-                    className="h-2.5 w-2.5 rounded-full"
-                    style={{ backgroundColor: r.color }}
-                    aria-hidden="true"
-                  />
-                  {r.label}
-                </span>
-                <span className="font-semibold tabular-nums text-[#16233B]">
-                  {r.count.toLocaleString()}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-    </Panel>
-  );
-};
-
-const PopularCategories = ({ data }: { data?: CategoryCount[] }) => {
-  const rows = (data ?? [])
-    .filter((d) => d && d.service)
-    .map((d) => ({ service: d.service, count: toNumber(d.count) }))
-    .sort((a, b) => b.count - a.count);
-  const total = rows.reduce((sum, r) => sum + r.count, 0);
-
-  return (
-    <Panel title="Popular Services" subtitle="Most booked categories">
-      {!data ? (
-        analyticsNotConnected(Briefcase, "No category data", "popularServices")
-      ) : total === 0 ? (
-        <EmptyState
-          Icon={Briefcase}
-          title="No bookings by category"
-          message="Popular services will appear once bookings are made."
-        />
-      ) : (
-        <ul className="space-y-4">
-          {rows.map((r) => {
-            const Icon = serviceIcon(r.service);
-            const pct = (r.count / total) * 100;
-            return (
-              <li key={r.service}>
-                <div className="flex items-center justify-between gap-3 text-sm">
-                  <span className="inline-flex min-w-0 items-center gap-2.5 font-semibold text-[#16233B]">
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#F7F4EE] text-[#E3A73A]">
-                      <Icon size={16} aria-hidden="true" />
-                    </span>
-                    <span className="truncate capitalize">{r.service}</span>
-                  </span>
-                  <span className="shrink-0 tabular-nums text-[#6B7280]">
-                    {r.count.toLocaleString()} · {Math.round(pct)}%
-                  </span>
-                </div>
-                <div className="mt-2 h-2 overflow-hidden rounded-full bg-gray-100">
-                  <div
-                    className="h-full rounded-full bg-[#E3A73A] transition-[width] duration-500"
-                    style={{ width: `${pct}%` }}
-                  />
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </Panel>
-  );
-};
-
-const PlatformActivity = ({ data }: { data?: MonthlyPoint[] }) => {
-  const points = (data ?? []).filter((p) => p && p.month);
-  const hasData = points.some((p) =>
-    SERIES.some((s) => toNumber(p[s.key]) > 0)
-  );
-
-  return (
-    <Panel
-      title="Monthly Platform Activity"
-      subtitle="Registrations and bookings by month"
-      className="lg:col-span-2"
-    >
-      {!data ? (
-        analyticsNotConnected(Activity, "No platform activity", "monthlyActivity")
-      ) : !hasData ? (
-        <EmptyState
-          Icon={Activity}
-          title="No activity recorded"
-          message="Registrations and bookings will appear here as they happen."
-        />
-      ) : (
-        (() => {
-          const max = Math.max(
-            ...points.flatMap((p) => SERIES.map((s) => toNumber(p[s.key]))),
-            1
-          );
-          return (
-            <>
-              <div className="mb-4 flex flex-wrap gap-x-5 gap-y-2">
-                {SERIES.map((s) => (
-                  <span
-                    key={s.key}
-                    className="inline-flex items-center gap-2 text-xs text-[#6B7280]"
-                  >
-                    <span
-                      className="h-2.5 w-2.5 rounded-full"
-                      style={{ backgroundColor: s.color }}
-                      aria-hidden="true"
-                    />
-                    {s.label}
-                  </span>
-                ))}
-              </div>
-              <div
-                className="flex h-52 items-end gap-3 overflow-x-auto pb-1"
-                role="img"
-                aria-label="Grouped bar chart of monthly platform activity"
-              >
-                {points.map((p) => (
-                  <div
-                    key={p.month}
-                    className="flex h-full min-w-[48px] flex-1 flex-col items-center justify-end gap-2"
-                  >
-                    <div className="flex h-full w-full items-end justify-center gap-1">
-                      {SERIES.map((s) => {
-                        const value = toNumber(p[s.key]);
-                        return (
-                          <div
-                            key={s.key}
-                            title={`${p.month} · ${s.label}: ${value}`}
-                            className="w-3 rounded-t-md transition-opacity hover:opacity-80 sm:w-4"
-                            style={{
-                              height: `${Math.max((value / max) * 100, 2)}%`,
-                              backgroundColor: s.color,
-                            }}
-                          />
-                        );
-                      })}
-                    </div>
-                    <span className="text-[11px] text-[#6B7280]">
-                      {p.month}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </>
-          );
-        })()
-      )}
-    </Panel>
-  );
-};
-
-// ==========================================
-// RECENT ACTIVITY + QUICK ACTIONS
-// ==========================================
-
-const RecentActivity = ({ data }: { data?: ActivityItem[] }) => (
-  <Panel title="Recent Activity" subtitle="Latest platform events">
-    {!data ? (
-      analyticsNotConnected(Activity, "No activity feed", "recentActivity")
-    ) : data.length === 0 ? (
-      <EmptyState
-        Icon={Activity}
-        title="No recent activity"
-        message="New registrations, bookings and reviews will be listed here."
+      <span
+        aria-hidden="true"
+        className="absolute inset-x-0 top-0 h-1"
+        style={{
+          backgroundImage: `linear-gradient(90deg, ${accent}, ${accent}70)`,
+        }}
       />
-    ) : (
-      <ul className="space-y-4">
-        {data.slice(0, 8).map((item, index) => {
-          const when = formatDate(item.createdAt);
-          return (
-            <li key={item.id ?? index} className="flex items-start gap-3">
-              <span
-                className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#E3A73A]"
-                aria-hidden="true"
-              />
-              <div className="min-w-0">
-                <p className="break-words text-sm text-[#16233B]">
-                  {item.message}
-                </p>
-                {when && (
-                  <time
-                    dateTime={item.createdAt}
-                    className="text-xs text-[#6B7280]"
-                  >
-                    {when}
-                  </time>
-                )}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-    )}
-  </Panel>
-);
 
-const QuickActions = ({ onNavigate }: { onNavigate: (to: string) => void }) => (
-  <Panel
-    title="Quick Administration Actions"
-    subtitle="Jump straight to the main areas of the platform"
-  >
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      {QUICK_ACTIONS.map(({ title, description, to, Icon }) => (
-        <button
-          key={to}
-          type="button"
-          onClick={() => onNavigate(to)}
-          className="group flex flex-col items-start rounded-xl border border-gray-200 bg-white p-5 text-left transition-all duration-200 hover:-translate-y-1 hover:border-[#E3A73A]/60 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E3A73A]"
-        >
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#F7F4EE] text-[#E3A73A]">
-            <Icon size={20} aria-hidden="true" />
-          </span>
-          <h3 className="mt-3 font-semibold text-[#16233B]">{title}</h3>
-          <p className="mt-1 flex-1 text-sm text-[#6B7280]">{description}</p>
-          <span className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-[#F26B5E]">
-            Open
-            <ArrowRight
-              size={14}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute -right-10 -top-10 h-32 w-32 rounded-full opacity-[0.06] blur-2xl transition-transform duration-500 group-hover:scale-125 motion-reduce:transition-none"
+        style={{ backgroundColor: accent }}
+      />
+
+      <div className="relative flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <p className="text-sm font-medium text-slate-500">{title}</p>
+
+          {loading ? (
+            <div
+              className="sk-shimmer mt-4 h-10 w-28"
               aria-hidden="true"
-              className="transition-transform duration-200 group-hover:translate-x-1"
             />
-          </span>
-        </button>
-      ))}
-    </div>
-  </Panel>
-);
+          ) : (
+            <p className="mt-3 text-3xl font-bold tracking-tight text-[#16233B] sm:text-4xl">
+              {display.toLocaleString()}
+            </p>
+          )}
+        </div>
+
+        <span
+          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl shadow-inner transition-transform duration-300 group-hover:scale-105 motion-reduce:transition-none"
+          style={{
+            backgroundColor: `${accent}16`,
+            color: accent,
+          }}
+        >
+          <Icon size={22} aria-hidden="true" />
+        </span>
+      </div>
+    </article>
+  );
+};
 
 // ==========================================
 // MAIN COMPONENT
@@ -803,12 +1100,25 @@ const AdminDashboard = () => {
   const [data, setData] = useState<DashboardData>(EMPTY_DATA);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [confirmLogout, setConfirmLogout] = useState(false);
+  const [toast, setToast] = useState("");
 
-  // Stops a second request from starting while one is already running
   const inFlight = useRef(false);
+  const logoutTimer = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    return () => {
+      if (logoutTimer.current !== undefined) {
+        window.clearTimeout(logoutTimer.current);
+      }
+    };
+  }, []);
 
   const loadDashboard = useCallback(async () => {
-    if (inFlight.current) return;
+    if (inFlight.current) {
+      return;
+    }
+
     inFlight.current = true;
 
     try {
@@ -824,9 +1134,13 @@ const AdminDashboard = () => {
       }
     } catch (err: unknown) {
       const message = (
-        err as { response?: { data?: { message?: string } } } | undefined
+        err as
+          | { response?: { data?: { message?: string } } }
+          | null
+          | undefined
       )?.response?.data?.message;
-      setError(message || "Unable to connect to admin API.");
+
+      setError(message || "Unable to connect to the admin API.");
     } finally {
       inFlight.current = false;
       setLoading(false);
@@ -837,91 +1151,111 @@ const AdminDashboard = () => {
     loadDashboard();
   }, [loadDashboard]);
 
-  // Destroys the saved access token (and session data) and returns to login
-  const handleLogout = useCallback(() => {
-    AUTH_STORAGE_KEYS.forEach((key) => {
-      try {
-        localStorage.removeItem(key);
-        sessionStorage.removeItem(key);
-      } catch {
-        // storage can be blocked; navigation below still happens
-      }
-    });
-    navigate(LOGIN_ROUTE, { replace: true });
-  }, [navigate]);
+  const performLogout = useCallback(() => {
+    clearClientSession();
+    setConfirmLogout(false);
+    setToast("You have been logged out.");
 
-  const cards: { title: string; value: number; Icon: LucideIcon }[] = [
-    { title: "Total Users", value: data.totalUsers, Icon: Users },
-    { title: "Service Providers", value: data.totalProviders, Icon: UserCheck },
-    { title: "Total Bookings", value: data.totalBookings, Icon: CalendarCheck },
-    { title: "Total Reviews", value: data.totalReviews, Icon: Star },
-  ];
+    logoutTimer.current = window.setTimeout(() => {
+      window.location.replace(LOGIN_ROUTE);
+    }, LOGOUT_REDIRECT_DELAY_MS);
+  }, []);
+
+  const openLogoutConfirm = useCallback(() => {
+    setConfirmLogout(true);
+  }, []);
+
+  const cancelLogout = useCallback(() => {
+    setConfirmLogout(false);
+  }, []);
+
+  const goTo = useCallback(
+    (to: string) => navigate(to),
+    [navigate]
+  );
 
   return (
-    <main className="min-h-screen bg-[#F7F4EE] px-4 py-8 sm:px-6 sm:py-10">
-      <div className="mx-auto max-w-7xl">
+    <main className="sk-dashboard-bg min-h-screen overflow-x-hidden px-4 py-7 sm:px-6 sm:py-10">
+      <style>{DASHBOARD_CSS}</style>
+
+      <div className="relative z-10 mx-auto max-w-7xl">
         <DashboardHeader
           refreshing={loading}
           onRefresh={loadDashboard}
-          onLogout={handleLogout}
+          onLogout={openLogoutConfirm}
         />
 
-        {/* Error */}
         {error && (
           <div
             role="alert"
-            className="mb-6 flex flex-col gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 sm:flex-row sm:items-center sm:justify-between"
+            className="sk-fade-up mb-6 flex flex-col gap-4 rounded-2xl border border-rose-200 bg-rose-50/90 p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between"
           >
             <div className="flex items-start gap-3">
               <AlertCircle
                 size={20}
                 aria-hidden="true"
-                className="mt-0.5 shrink-0 text-red-500"
+                className="mt-0.5 shrink-0 text-rose-500"
               />
+
               <div>
-                <p className="text-sm font-semibold text-red-700">
+                <p className="text-sm font-semibold text-rose-800">
                   Unable to load dashboard
                 </p>
-                <p className="text-sm text-red-600">{error}</p>
+                <p className="mt-0.5 text-sm text-rose-700">{error}</p>
               </div>
             </div>
+
             <button
               type="button"
               onClick={loadDashboard}
               disabled={loading}
-              className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#16233B] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#F26B5E] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E3A73A] focus-visible:ring-offset-2 disabled:opacity-60"
+              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#16233B] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-[#263B60] hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C78C1F] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
             >
-              <RefreshCw size={15} aria-hidden="true" />
+              <RefreshCw
+                size={15}
+                aria-hidden="true"
+                className={
+                  loading ? "animate-spin motion-reduce:animate-none" : ""
+                }
+              />
               Retry
             </button>
           </div>
         )}
 
-        {/* Statistics */}
-        <div className="grid gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-4">
-          {cards.map((card) => (
-            <StatCard key={card.title} {...card} loading={loading} />
+        <section
+          aria-label="Platform statistics"
+          className="grid gap-4 sm:grid-cols-2 sm:gap-5 xl:grid-cols-4"
+        >
+          {DASHBOARD_METRICS.map((metric, index) => (
+            <StatCard
+              key={metric.key}
+              title={metric.title}
+              value={data[metric.key]}
+              Icon={metric.Icon}
+              accent={metric.accent}
+              loading={loading}
+              delay={index * 75}
+            />
           ))}
+        </section>
+
+        <div className="mt-6">
+          <TotalsBarChart data={data} loading={loading} delay={180} />
         </div>
 
-        {/* Analytics */}
-        <div className="mt-6 grid gap-5 lg:grid-cols-3">
-          <BookingAnalytics data={data.monthlyActivity} />
-          <BookingStatusChart data={data.bookingStatus} />
-        </div>
-
-        <div className="mt-5 grid gap-5 lg:grid-cols-3">
-          <PlatformActivity data={data.monthlyActivity} />
-          <PopularCategories data={data.popularServices} />
-        </div>
-
-        <div className="mt-5 grid gap-5 lg:grid-cols-3">
-          <div className="lg:col-span-2">
-            <QuickActions onNavigate={(to) => navigate(to)} />
-          </div>
-          <RecentActivity data={data.recentActivity} />
+        <div className="mt-6">
+          <QuickActions onNavigate={goTo} delay={260} />
         </div>
       </div>
+
+      <LogoutConfirmDialog
+        open={confirmLogout}
+        onCancel={cancelLogout}
+        onConfirm={performLogout}
+      />
+
+      {toast && <Toast message={toast} />}
     </main>
   );
 };
