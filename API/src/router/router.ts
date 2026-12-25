@@ -14,6 +14,8 @@ import paintingRouter from "./painting-router";
 import providerRouter from "./provider-router";
 import bookingRouter from "./booking-router";
 import adminRouter from "./admin-router";
+import paymentRoutes from "../model/payments/payment.routes";
+
 
 const router: Router = Router();
 
@@ -38,6 +40,9 @@ router.use("/painting", paintingRouter);
 router.use("/booking", bookingRouter);
 
 router.use("/review", reviewRouter);
+
+router.use("/payments", paymentRoutes);
+
 
 /* =========================
    ADMIN ROUTES

@@ -122,7 +122,7 @@ function App() {
 
           <Route
             path="/booking/:providerId"
-            element={<Booking />}
+            element={<Booking {...({} as any)} />}
           />
 
         </Routes>

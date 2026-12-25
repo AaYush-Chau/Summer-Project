@@ -1,8 +1,14 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { ComponentType, FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { Link, useNavigate } from "react-router-dom";
-
 import {
   LogOut,
   UserRound,
@@ -25,9 +31,15 @@ import {
   RefreshCw,
   AlertCircle,
   X,
+  CreditCard,
+  LoaderCircle,
 } from "lucide-react";
-
 import { getCustomerBookings } from "../../api/booking.api";
+import {
+  initiatePayment,
+  completeDummyPayment,
+  failDummyPayment,
+} from "../../api/payment.api";
 import {
   createReview,
   getProviderReviews,
@@ -55,7 +67,6 @@ import type { AuthUser } from "../../api/user.api";
 // the "Find a Professional" buttons. Left null so no route
 // is invented.
 const FIND_PROFESSIONAL_ROUTE: string | null = null;
-
 const PROFILE_ROUTE = "/customer/profile";
 
 const RATING_LABELS: Record<number, string> = {
@@ -92,21 +103,16 @@ type Booking = {
   description: string;
   price: number;
   status: BookingStatus;
-
-  // Used only on frontend to know
-  // whether customer already reviewed
+  paymentStatus?: "Unpaid" | "Pending" | "Paid" | "Refunded";
   hasReview?: boolean;
-
   providerId?: {
     _id?: string;
-    // If the backend adds a name later, it is used automatically
     name?: string;
     email: string;
     service: string;
     experience: number;
     price: number;
     availability: string;
-    // Not returned by the booking API today; used if it ever is
     rating?: number;
     profileImage?: {
       filename?: string;
@@ -114,7 +120,10 @@ type Booking = {
   };
 };
 
-type IconType = ComponentType<{ size?: number; className?: string }>;
+type IconType = ComponentType<{
+  size?: number;
+  className?: string;
+}>;
 
 // A review that belongs to the logged-in customer, with booking context
 type MyReview = ReviewRecord & {
@@ -125,11 +134,11 @@ type MyReview = ReviewRecord & {
 
 // Extra provider data loaded from existing endpoints
 type ProviderInfo = {
-  name?: string; // User.fullname of the professional
-  rating: number; // average review rating (0 when there are no reviews)
+  name?: string;
+  rating: number;
   reviewCount: number;
   reviews: ReviewRecord[];
-  reviewsError: boolean; // getProviderReviews failed
+  reviewsError: boolean;
 };
 
 // What the review section needs to render
@@ -164,6 +173,7 @@ const getJson = async (
       headers: { Accept: "application/json" },
       signal,
     });
+
     return response.ok ? await response.json() : null;
   } catch {
     return null;
@@ -189,9 +199,11 @@ const loadProviderInfo = async (
       ]);
 
       let name: string | undefined;
+
       if (isRecord(providerBody) && isRecord(providerBody.data)) {
         const owner = providerBody.data.userId;
         const fullname = isRecord(owner) ? owner.fullname : undefined;
+
         name =
           typeof fullname === "string" && fullname.trim()
             ? fullname.trim()
@@ -220,6 +232,7 @@ const loadProviderInfo = async (
 
 const formatDate = (value: string): string => {
   const date = new Date(value);
+
   return Number.isNaN(date.getTime())
     ? value
     : date.toLocaleDateString("en-US", {
@@ -232,12 +245,17 @@ const formatDate = (value: string): string => {
 // Review dates: empty string when missing/invalid (never crashes)
 const formatReviewDate = (value?: string): string => {
   if (!value) return "";
+
   const date = new Date(value);
+
   return Number.isNaN(date.getTime()) ? "" : formatDate(value);
 };
 
 // Real professional name first; email only if no name exists
-const resolveProviderName = (booking: Booking, info?: ProviderInfo): string =>
+const resolveProviderName = (
+  booking: Booking,
+  info?: ProviderInfo
+): string =>
   info?.name?.trim() ||
   booking.providerId?.name?.trim() ||
   booking.providerId?.email ||
@@ -245,6 +263,7 @@ const resolveProviderName = (booking: Booking, info?: ProviderInfo): string =>
 
 const resolveProviderAvatar = (booking: Booking): string | null => {
   const filename = booking.providerId?.profileImage?.filename;
+
   return resolveAssetUrl(
     filename ? `uploads/images/provider/${filename}` : null
   );
@@ -254,10 +273,14 @@ const ratingLabel = (rating: number): string =>
   RATING_LABELS[Math.round(rating)] ?? "";
 
 // Newest first; reviews without a date yet (just submitted) come first
-const reviewTime = (r: ReviewRecord): number => {
-  const t = r.createdAt ? new Date(r.createdAt).getTime() : NaN;
-  return Number.isNaN(t) ? Number.POSITIVE_INFINITY : t;
+const reviewTime = (review: ReviewRecord): number => {
+  const time = review.createdAt
+    ? new Date(review.createdAt).getTime()
+    : NaN;
+
+  return Number.isNaN(time) ? Number.POSITIVE_INFINITY : time;
 };
+
 const byNewest = (a: ReviewRecord, b: ReviewRecord): number =>
   reviewTime(b) - reviewTime(a);
 
@@ -265,7 +288,9 @@ const byNewest = (a: ReviewRecord, b: ReviewRecord): number =>
 const buildDistribution = (reviews: ReviewRecord[]) =>
   [5, 4, 3, 2, 1].map((star) => ({
     star,
-    count: reviews.filter((r) => Math.round(r.rating) === star).length,
+    count: reviews.filter(
+      (review) => Math.round(review.rating) === star
+    ).length,
   }));
 
 // Decides whether a review belongs to the logged-in user:
@@ -282,10 +307,16 @@ const createOwnershipMatcher =
     if (review.customerId && opts.userId) {
       return review.customerId === opts.userId;
     }
+
     if (review.customerEmail && opts.email) {
-      return review.customerEmail.toLowerCase() === opts.email.toLowerCase();
+      return (
+        review.customerEmail.toLowerCase() === opts.email.toLowerCase()
+      );
     }
-    return Boolean(review.bookingId && opts.bookingIds?.has(review.bookingId));
+
+    return Boolean(
+      review.bookingId && opts.bookingIds?.has(review.bookingId)
+    );
   };
 
 const STATUS_STYLES: Record<
@@ -352,14 +383,19 @@ const UserAvatar = ({
     <span
       className={`${box} flex shrink-0 items-center justify-center rounded-full bg-[#F7F4EE] text-[#16233B]`}
     >
-      <UserRound size={size === "md" ? 20 : 17} strokeWidth={1.75} />
+      <UserRound
+        size={size === "md" ? 20 : 17}
+        strokeWidth={1.75}
+      />
     </span>
   );
 };
 
 // Provider average rating (small, with the number beside it)
 const RatingStars = ({ rating }: { rating: number }) => {
-  const value = Number.isFinite(rating) ? Math.min(Math.max(rating, 0), 5) : 0;
+  const value = Number.isFinite(rating)
+    ? Math.min(Math.max(rating, 0), 5)
+    : 0;
   const filled = Math.floor(value);
 
   return (
@@ -381,6 +417,7 @@ const RatingStars = ({ rating }: { rating: number }) => {
           />
         ))}
       </div>
+
       <span className="text-xs font-medium text-gray-500">
         {value.toFixed(1)}
       </span>
@@ -396,7 +433,9 @@ const ReviewStars = ({
   rating: number;
   size?: number;
 }) => {
-  const value = Number.isFinite(rating) ? Math.min(Math.max(rating, 0), 5) : 0;
+  const value = Number.isFinite(rating)
+    ? Math.min(Math.max(rating, 0), 5)
+    : 0;
   const filled = Math.round(value);
 
   return (
@@ -421,7 +460,9 @@ const ReviewStars = ({
 };
 
 const StatusBadge = ({ status }: { status: BookingStatus }) => {
-  const { classes, Icon } = STATUS_STYLES[status] ?? STATUS_STYLES.Cancelled;
+  const { classes, Icon } =
+    STATUS_STYLES[status] ?? STATUS_STYLES.Cancelled;
+
   return (
     <span
       className={`inline-flex w-fit items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${classes}`}
@@ -449,6 +490,7 @@ const StatCard = ({
     >
       <Icon size={20} />
     </div>
+
     <p className="mt-4 text-3xl font-bold text-[#16233B]">{value}</p>
     <p className="mt-1 text-sm text-gray-500">{label}</p>
   </div>
@@ -467,10 +509,12 @@ const DetailItem = ({
 }) => (
   <div className="flex items-start gap-3 rounded-xl bg-[#F7F4EE] p-3">
     <Icon size={18} className="mt-0.5 shrink-0 text-[#16233B]" />
+
     <div className="min-w-0">
       <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
         {label}
       </p>
+
       <p
         className={`mt-0.5 break-words text-sm font-semibold text-[#16233B] ${
           capitalize ? "capitalize" : ""
@@ -488,6 +532,7 @@ const FindProfessionalButton = ({
   className?: string;
 }) => {
   if (!FIND_PROFESSIONAL_ROUTE) return null;
+
   return (
     <Link
       to={FIND_PROFESSIONAL_ROUTE}
@@ -536,7 +581,11 @@ const ReviewAvatar = ({
       aria-hidden="true"
       className="flex shrink-0 items-center justify-center rounded-full bg-[#F7F4EE] text-sm font-semibold text-[#16233B]"
     >
-      {initial ? initial : <UserRound size={size * 0.5} strokeWidth={1.75} />}
+      {initial ? (
+        initial
+      ) : (
+        <UserRound size={size * 0.5} strokeWidth={1.75} />
+      )}
     </span>
   );
 };
@@ -560,7 +609,9 @@ const ReviewCard = ({
   const name = own
     ? ownName || review.customerName || "You"
     : review.customerName || "Customer";
+
   const date = formatReviewDate(review.createdAt);
+
   const dateText = date
     ? featured
       ? `Reviewed on ${date}`
@@ -568,6 +619,7 @@ const ReviewCard = ({
     : review.id.startsWith("local-")
       ? "Just now"
       : "";
+
   const label = ratingLabel(review.rating);
 
   return (
@@ -585,6 +637,7 @@ const ReviewCard = ({
               <Sparkles size={13} aria-hidden="true" />
               Your Review
             </p>
+
             {providerName && (
               <p className="mt-1 break-words text-sm text-gray-500">
                 For{" "}
@@ -594,6 +647,7 @@ const ReviewCard = ({
               </p>
             )}
           </div>
+
           <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white px-2.5 py-1 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200">
             <CheckCircle size={12} aria-hidden="true" />
             Reviewed
@@ -607,11 +661,13 @@ const ReviewCard = ({
           src={review.customerAvatar}
           name={name}
         />
+
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <p className="max-w-full truncate text-sm font-semibold text-[#16233B]">
               {name}
             </p>
+
             {own && !featured && (
               <span className="inline-flex items-center gap-1 rounded-full bg-[#E3A73A]/15 px-2 py-0.5 text-[11px] font-semibold text-[#8A5F10]">
                 <Sparkles size={11} aria-hidden="true" />
@@ -621,10 +677,15 @@ const ReviewCard = ({
           </div>
 
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <ReviewStars rating={review.rating} size={featured ? 18 : 14} />
+            <ReviewStars
+              rating={review.rating}
+              size={featured ? 18 : 14}
+            />
+
             <span className="text-sm font-bold tabular-nums text-[#16233B]">
               {review.rating.toFixed(1)}
             </span>
+
             {review.rating >= 4 && (
               <span className="inline-flex items-center gap-1 text-xs text-emerald-700">
                 <ThumbsUp size={12} aria-hidden="true" />
@@ -659,11 +720,13 @@ const ReviewSkeleton = () => (
   >
     <div className="flex items-center gap-3">
       <div className="h-10 w-10 rounded-full bg-gray-200" />
+
       <div className="space-y-2">
         <div className="h-3.5 w-28 rounded bg-gray-200" />
         <div className="h-3 w-24 rounded bg-gray-100" />
       </div>
     </div>
+
     <div className="mt-3 space-y-2">
       <div className="h-3.5 w-full rounded bg-gray-100" />
       <div className="h-3.5 w-2/3 rounded bg-gray-100" />
@@ -672,7 +735,11 @@ const ReviewSkeleton = () => (
 );
 
 const ReviewSectionSkeleton = () => (
-  <div role="status" aria-label="Loading reviews" className="space-y-3">
+  <div
+    role="status"
+    aria-label="Loading reviews"
+    className="space-y-3"
+  >
     <div className="h-5 w-40 animate-pulse rounded bg-gray-200" />
     <ReviewSkeleton />
     <ReviewSkeleton />
@@ -702,9 +769,11 @@ const RatingSummary = ({
             className="translate-y-0.5 fill-[#E3A73A] text-[#E3A73A]"
           />
         </p>
+
         <p className="mt-1 text-base font-semibold text-[#16233B]">
           {ratingLabel(average)}
         </p>
+
         <p className="text-sm text-gray-500">
           Based on {count} {count === 1 ? "review" : "reviews"}
         </p>
@@ -712,26 +781,32 @@ const RatingSummary = ({
 
       <div>
         <ul className="space-y-1.5" aria-label="Rating distribution">
-          {distribution.map(({ star, count: n }) => {
-            const pct = reviews.length ? (n / reviews.length) * 100 : 0;
+          {distribution.map(({ star, count: starCount }) => {
+            const percentage = reviews.length
+              ? (starCount / reviews.length) * 100
+              : 0;
+
             return (
               <li key={star} className="flex items-center gap-2 text-xs">
                 <span className="w-6 shrink-0 tabular-nums text-gray-600">
                   {star} ★
                 </span>
+
                 <div className="h-2 flex-1 overflow-hidden rounded-full bg-white">
                   <div
                     className="h-full rounded-full bg-[#E3A73A] transition-[width] duration-500 motion-reduce:transition-none"
-                    style={{ width: `${pct}%` }}
+                    style={{ width: `${percentage}%` }}
                   />
                 </div>
+
                 <span className="w-6 shrink-0 text-right tabular-nums text-gray-500">
-                  {n}
+                  {starCount}
                 </span>
               </li>
             );
           })}
         </ul>
+
         {reviews.length < count && (
           <p className="mt-2 text-[11px] text-gray-400">
             Distribution is based on the {reviews.length} reviews loaded.
@@ -771,15 +846,18 @@ const AllReviewsModal = ({
     timer.current = window.setTimeout(onClose, 200);
   }, [onClose]);
 
-  // animate in, lock page scroll, move focus in / restore it on close
+  // Animate in, lock page scroll, move focus in / restore it on close
   useEffect(() => {
     const previousFocus = document.activeElement as HTMLElement | null;
     const previousOverflow = document.body.style.overflow;
+
     document.body.style.overflow = "hidden";
+
     const frame = requestAnimationFrame(() => {
       setOpen(true);
       dialogRef.current?.focus();
     });
+
     return () => {
       cancelAnimationFrame(frame);
       window.clearTimeout(timer.current);
@@ -795,26 +873,40 @@ const AllReviewsModal = ({
         requestClose();
         return;
       }
+
       if (event.key !== "Tab" || !dialogRef.current) return;
-      const focusable = dialogRef.current.querySelectorAll<HTMLElement>(
-        'button, [href], input, textarea, [tabindex]:not([tabindex="-1"])'
-      );
+
+      const focusable =
+        dialogRef.current.querySelectorAll<HTMLElement>(
+          'button, [href], input, textarea, [tabindex]:not([tabindex="-1"])'
+        );
+
       if (focusable.length === 0) return;
+
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
+
       if (event.shiftKey && document.activeElement === first) {
         event.preventDefault();
         last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
+      } else if (
+        !event.shiftKey &&
+        document.activeElement === last
+      ) {
         event.preventDefault();
         first.focus();
       }
     };
+
     window.addEventListener("keydown", onKeyDown);
+
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [requestClose]);
 
-  const sorted = useMemo(() => [...reviews].sort(byNewest), [reviews]);
+  const sorted = useMemo(
+    () => [...reviews].sort(byNewest),
+    [reviews]
+  );
 
   return createPortal(
     <div
@@ -822,7 +914,9 @@ const AllReviewsModal = ({
         open ? "opacity-100" : "opacity-0"
       }`}
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) requestClose();
+        if (event.target === event.currentTarget) {
+          requestClose();
+        }
       }}
     >
       <div
@@ -846,10 +940,12 @@ const AllReviewsModal = ({
             >
               Customer Reviews
             </h2>
+
             <p className="mt-0.5 break-words text-sm text-gray-500">
               {providerName}
             </p>
           </div>
+
           <button
             type="button"
             onClick={requestClose}
@@ -871,9 +967,11 @@ const AllReviewsModal = ({
                   aria-hidden="true"
                 />
               </div>
+
               <h3 className="mt-4 text-lg font-bold text-[#16233B]">
                 No reviews yet
               </h3>
+
               <p className="mt-1 text-sm text-gray-500">
                 Be the first customer to review this provider.
               </p>
@@ -885,6 +983,7 @@ const AllReviewsModal = ({
                 count={Math.max(count, sorted.length)}
                 reviews={sorted}
               />
+
               <div className="space-y-3">
                 {sorted.map((review) => (
                   <ReviewCard
@@ -929,16 +1028,20 @@ const ReviewSection = ({
 }) => {
   const [showAll, setShowAll] = useState(false);
   const headingId = useId();
+
   const { reviews, average, count, loading, error } = data;
   const total = Math.max(count, reviews.length);
 
   const { myReview, others } = useMemo(
     () => ({
       myReview: reviews.find(
-        (r) =>
-          isOwnReview(r) && (!r.bookingId || r.bookingId === bookingId)
+        (review) =>
+          isOwnReview(review) &&
+          (!review.bookingId || review.bookingId === bookingId)
       ),
-      others: reviews.filter((r) => !isOwnReview(r)).sort(byNewest),
+      others: reviews
+        .filter((review) => !isOwnReview(review))
+        .sort(byNewest),
     }),
     [reviews, isOwnReview, bookingId]
   );
@@ -952,7 +1055,11 @@ const ReviewSection = ({
         className="flex flex-wrap items-center gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
       >
         <AlertCircle size={18} aria-hidden="true" />
-        <span className="flex-1">Reviews couldn't be loaded right now.</span>
+
+        <span className="flex-1">
+          Reviews couldn't be loaded right now.
+        </span>
+
         {onRetry && (
           <button
             type="button"
@@ -984,18 +1091,25 @@ const ReviewSection = ({
     <section aria-labelledby={headingId} className="space-y-4">
       {/* HEADER + OVERALL RATING */}
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
-        <h3 id={headingId} className="text-lg font-bold text-[#16233B]">
+        <h3
+          id={headingId}
+          className="text-lg font-bold text-[#16233B]"
+        >
           Customer Reviews
         </h3>
+
         {total > 0 && (
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <span className="text-2xl font-bold tabular-nums text-[#16233B]">
               {average.toFixed(1)}
             </span>
+
             <ReviewStars rating={average} size={16} />
+
             <span className="text-sm font-medium text-[#16233B]">
               {ratingLabel(average)}
             </span>
+
             <span className="text-sm text-gray-500">
               · {total} {total === 1 ? "review" : "reviews"}
             </span>
@@ -1007,14 +1121,21 @@ const ReviewSection = ({
         /* NO REVIEWS AT ALL */
         <div className="rounded-2xl border border-dashed border-gray-300 bg-white px-5 py-8 text-center">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#E3A73A]/15 text-[#E3A73A]">
-            <Star size={22} className="fill-[#E3A73A]/30" aria-hidden="true" />
+            <Star
+              size={22}
+              className="fill-[#E3A73A]/30"
+              aria-hidden="true"
+            />
           </div>
+
           <p className="mt-3 text-base font-bold text-[#16233B]">
             No reviews yet
           </p>
+
           <p className="mt-1 text-sm text-gray-500">
             Be the first customer to review this provider.
           </p>
+
           {!hasReviewed && writeButton}
         </div>
       ) : (
@@ -1035,9 +1156,10 @@ const ReviewSection = ({
                 className="shrink-0 text-emerald-600"
                 aria-hidden="true"
               />
+
               <p className="text-sm text-[#16233B]">
-                <span className="font-semibold">Reviewed.</span> Thanks for
-                sharing your experience!
+                <span className="font-semibold">Reviewed.</span> Thanks
+                for sharing your experience!
               </p>
             </div>
           ) : onWriteReview ? (
@@ -1045,9 +1167,11 @@ const ReviewSection = ({
               <p className="text-base font-bold text-[#16233B]">
                 You haven't reviewed this provider yet.
               </p>
+
               <p className="mt-0.5 text-sm text-gray-500">
                 Your feedback helps other customers.
               </p>
+
               {writeButton}
             </div>
           ) : null}
@@ -1058,9 +1182,14 @@ const ReviewSection = ({
               <h4 className="mb-3 text-sm font-bold text-[#16233B]">
                 Other Reviews
               </h4>
+
               <div className="space-y-3">
                 {preview.map((review) => (
-                  <ReviewCard key={review.id} review={review} clamp />
+                  <ReviewCard
+                    key={review.id}
+                    review={review}
+                    clamp
+                  />
                 ))}
               </div>
             </div>
@@ -1074,6 +1203,7 @@ const ReviewSection = ({
               className="group inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm font-semibold text-[#16233B] transition-all duration-200 hover:border-[#16233B] hover:bg-[#F7F4EE] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E3A73A] sm:w-auto"
             >
               View All Reviews
+
               <ChevronRight
                 size={16}
                 aria-hidden="true"
@@ -1115,10 +1245,12 @@ const MyReviewCard = ({ review }: { review: MyReview }) => {
           src={review.providerAvatar}
           size="md"
         />
+
         <div className="min-w-0">
           <h3 className="truncate text-sm font-bold text-[#16233B]">
             {review.providerName}
           </h3>
+
           <p className="truncate text-xs capitalize text-gray-500">
             {review.service}
           </p>
@@ -1127,10 +1259,14 @@ const MyReviewCard = ({ review }: { review: MyReview }) => {
 
       <div className="mt-4 flex flex-wrap items-center gap-x-2.5 gap-y-1">
         <ReviewStars rating={review.rating} size={16} />
+
         <span className="text-sm font-bold tabular-nums text-[#16233B]">
           {review.rating.toFixed(1)}
         </span>
-        {label && <span className="text-xs text-gray-500">{label}</span>}
+
+        {label && (
+          <span className="text-xs text-gray-500">{label}</span>
+        )}
       </div>
 
       {review.comment ? (
@@ -1152,8 +1288,12 @@ const MyReviewCard = ({ review }: { review: MyReview }) => {
 
 const MyReviewsSummary = ({ reviews }: { reviews: MyReview[] }) => {
   const count = reviews.length;
+
   const average = count
-    ? reviews.reduce((sum, r) => sum + r.rating, 0) / count
+    ? reviews.reduce(
+        (sum, review) => sum + review.rating,
+        0
+      ) / count
     : 0;
 
   return (
@@ -1162,17 +1302,23 @@ const MyReviewsSummary = ({ reviews }: { reviews: MyReview[] }) => {
         <p className="text-3xl font-bold tabular-nums text-[#16233B]">
           {count}
         </p>
+
         <p className="mt-1 text-sm text-gray-500">
           {count === 1 ? "Review Given" : "Reviews Given"}
         </p>
       </div>
+
       <div className="bg-white p-4 sm:p-5">
         <p className="text-3xl font-bold tabular-nums text-[#16233B]">
           {average.toFixed(1)}
         </p>
+
         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
           <ReviewStars rating={average} size={14} />
-          <span className="text-sm text-gray-500">Average Rating Given</span>
+
+          <span className="text-sm text-gray-500">
+            Average Rating Given
+          </span>
         </div>
       </div>
     </div>
@@ -1182,13 +1328,22 @@ const MyReviewsSummary = ({ reviews }: { reviews: MyReview[] }) => {
 const ReviewEmptyState = () => (
   <div className="rounded-2xl border border-gray-200 bg-white px-6 py-12 text-center shadow-sm">
     <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#E3A73A]/15 text-[#E3A73A]">
-      <Star size={30} className="fill-[#E3A73A]/30" aria-hidden="true" />
+      <Star
+        size={30}
+        className="fill-[#E3A73A]/30"
+        aria-hidden="true"
+      />
     </div>
-    <h3 className="mt-5 text-xl font-bold text-[#16233B]">No reviews yet</h3>
+
+    <h3 className="mt-5 text-xl font-bold text-[#16233B]">
+      No reviews yet
+    </h3>
+
     <p className="mx-auto mt-2 max-w-md text-sm text-gray-500">
       Complete a service and share your experience with the SewaKhoj
       community.
     </p>
+
     <FindProfessionalButton className="mt-6" />
   </div>
 );
@@ -1200,16 +1355,20 @@ const ReviewCardSkeleton = () => (
   >
     <div className="flex items-center gap-3">
       <div className="h-10 w-10 rounded-full bg-gray-200" />
+
       <div className="space-y-2">
         <div className="h-3.5 w-28 rounded bg-gray-200" />
         <div className="h-3 w-16 rounded bg-gray-100" />
       </div>
     </div>
+
     <div className="mt-4 h-4 w-32 rounded bg-gray-200" />
+
     <div className="mt-3 space-y-2">
       <div className="h-3.5 w-full rounded bg-gray-100" />
       <div className="h-3.5 w-3/4 rounded bg-gray-100" />
     </div>
+
     <div className="mt-4 h-3 w-20 rounded bg-gray-100" />
   </div>
 );
@@ -1229,6 +1388,7 @@ const MyReviewsSection = ({
       >
         My Reviews
       </h2>
+
       <p className="mt-1 text-sm text-gray-500">
         Your feedback and experiences with SewaKhoj professionals.
       </p>
@@ -1249,6 +1409,7 @@ const MyReviewsSection = ({
     ) : (
       <>
         <MyReviewsSummary reviews={reviews} />
+
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {reviews.map((review) => (
             <MyReviewCard key={review.bookingId} review={review} />
@@ -1258,6 +1419,411 @@ const MyReviewsSection = ({
     )}
   </section>
 );
+
+// ==========================================
+// BOOKING PAYMENT — DUMMY GATEWAY
+// ==========================================
+
+type BookingPaymentProps = {
+  booking: Booking;
+  onPaymentSuccess: () => Promise<void>;
+};
+
+const BookingPayment = ({
+  booking,
+  onPaymentSuccess,
+}: BookingPaymentProps) => {
+  const [processing, setProcessing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [payment, setPayment] = useState<{
+    id: string;
+    serviceAmount: number;
+    customerFee: number;
+    totalAmount: number;
+  } | null>(null);
+  const [result, setResult] = useState<
+    "success" | "failed" | null
+  >(null);
+
+  const handlePayment = async () => {
+    if (processing) return;
+
+    setProcessing(true);
+    setError(null);
+    setResult(null);
+
+    try {
+      const response = await initiatePayment(booking._id);
+
+      if (
+        !response.success ||
+        !response.payment?.id ||
+        typeof response.payment.serviceAmount !== "number" ||
+        typeof response.payment.customerFee !== "number" ||
+        typeof response.payment.totalAmount !== "number"
+      ) {
+        throw new Error(
+          response.message || "Unable to initiate payment."
+        );
+      }
+
+      setPayment({
+        id: response.payment.id,
+        serviceAmount: response.payment.serviceAmount,
+        customerFee: response.payment.customerFee,
+        totalAmount: response.payment.totalAmount,
+      });
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to start payment. Please try again."
+      );
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const handleSuccessfulPayment = async () => {
+    if (!payment || processing) return;
+
+    setProcessing(true);
+    setError(null);
+
+    try {
+      const response = await completeDummyPayment(payment.id);
+
+      if (!response.success) {
+        throw new Error(
+          response.message || "Payment could not be completed."
+        );
+      }
+
+      setResult("success");
+      setPayment(null);
+
+      // Refresh bookings separately. A refresh failure must not
+      // turn a successfully completed payment into a failed payment.
+      try {
+        await onPaymentSuccess();
+      } catch (refreshError) {
+        console.error(
+          "Payment succeeded, but booking refresh failed:",
+          refreshError
+        );
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Payment failed. Please try again."
+      );
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const handleFailedPayment = async () => {
+    if (!payment || processing) return;
+
+    setProcessing(true);
+    setError(null);
+
+    try {
+      const response = await failDummyPayment(payment.id);
+
+      if (!response.success) {
+        throw new Error(
+          response.message || "Payment could not be processed."
+        );
+      }
+
+      setResult("failed");
+      setPayment(null);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to process payment failure."
+      );
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const formatNPR = (paisa: number) =>
+    `NPR ${(paisa / 100).toLocaleString("en-NP", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+
+  if (
+    booking.paymentStatus === "Paid" ||
+    result === "success"
+  ) {
+    return (
+      <div className="mt-5 flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+        <CheckCircle2
+          size={22}
+          className="shrink-0 text-emerald-600"
+        />
+
+        <div>
+          <p className="text-sm font-bold text-emerald-800">
+            Payment Successful
+          </p>
+
+          <p className="mt-0.5 text-xs text-emerald-700">
+            Your payment for this booking has been completed.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (booking.status !== "Accepted") return null;
+
+  if (booking.paymentStatus === "Refunded") {
+    return (
+      <div className="mt-5 rounded-xl border border-gray-200 bg-gray-50 p-4">
+        <p className="text-sm font-semibold text-gray-700">
+          Payment Refunded
+        </p>
+      </div>
+    );
+  }
+
+  if (booking.paymentStatus === "Pending") {
+    return (
+      <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4">
+        <p className="text-sm font-semibold text-amber-800">
+          Payment verification pending
+        </p>
+
+        <p className="mt-1 text-xs text-amber-700">
+          Refresh your bookings to check the latest payment status.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <div className="mt-5 rounded-2xl border border-[#E3A73A]/40 bg-[#FFFBF3] p-5">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <div className="flex items-center gap-2">
+              <CreditCard size={19} className="text-[#16233B]" />
+
+              <h4 className="font-bold text-[#16233B]">
+                Complete Your Payment
+              </h4>
+            </div>
+
+            <p className="mt-1 text-sm text-gray-500">
+              Your professional has accepted this booking.
+            </p>
+
+            <p className="mt-2 text-lg font-bold text-[#16233B]">
+              NPR {booking.price.toLocaleString()}
+            </p>
+
+            <p className="text-xs text-gray-500">
+              Final amount, including applicable fees, will be shown
+              at checkout.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={handlePayment}
+            disabled={processing}
+            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#16233B] px-6 py-3 text-sm font-semibold text-white transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#243958] hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E3A73A] disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {processing ? (
+              <>
+                <LoaderCircle
+                  size={17}
+                  className="animate-spin"
+                />
+                Processing...
+              </>
+            ) : (
+              <>
+                <CreditCard size={17} />
+                Pay Now
+              </>
+            )}
+          </button>
+        </div>
+
+        {result === "failed" && (
+          <div
+            role="alert"
+            className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800"
+          >
+            Payment was unsuccessful. Your booking remains accepted
+            and unpaid. You can try again.
+          </div>
+        )}
+
+        {error && (
+          <div
+            role="alert"
+            className="mt-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+          >
+            <AlertCircle
+              size={17}
+              className="mt-0.5 shrink-0"
+            />
+            {error}
+          </div>
+        )}
+      </div>
+
+      {payment &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-[#16233B]/60 p-4 backdrop-blur-sm"
+            role="presentation"
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="dummy-payment-title"
+              className="w-full max-w-md overflow-hidden rounded-3xl bg-white shadow-2xl"
+            >
+              <div className="bg-[#16233B] px-6 py-6 text-white">
+                <div className="flex items-center justify-between">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/10">
+                    <CreditCard size={25} />
+                  </div>
+
+                  <span className="rounded-full bg-[#E3A73A]/20 px-3 py-1 text-xs font-semibold text-[#E3A73A]">
+                    DEMO GATEWAY
+                  </span>
+                </div>
+
+                <h2
+                  id="dummy-payment-title"
+                  className="mt-5 text-2xl font-bold"
+                >
+                  Secure Checkout
+                </h2>
+
+                <p className="mt-1 text-sm text-white/70">
+                  SewaKhoj simulated payment gateway
+                </p>
+              </div>
+
+              <div className="p-6">
+                <div className="space-y-4">
+                  <div className="flex justify-between gap-3 text-sm">
+                    <span className="text-gray-500">
+                      Service Amount
+                    </span>
+
+                    <span className="font-semibold text-[#16233B]">
+                      {formatNPR(payment.serviceAmount)}
+                    </span>
+                  </div>
+
+                  <div className="flex justify-between gap-3 text-sm">
+                    <span className="text-gray-500">
+                      Customer Fee
+                    </span>
+
+                    <span className="font-semibold text-[#16233B]">
+                      {formatNPR(payment.customerFee)}
+                    </span>
+                  </div>
+
+                  <div className="border-t border-dashed border-gray-200 pt-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="font-bold text-[#16233B]">
+                        Total Amount
+                      </span>
+
+                      <span className="text-2xl font-extrabold text-[#16233B]">
+                        {formatNPR(payment.totalAmount)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-5 rounded-xl border border-blue-100 bg-blue-50 p-3">
+                  <div className="flex items-start gap-2">
+                    <AlertCircle
+                      size={17}
+                      className="mt-0.5 shrink-0 text-blue-600"
+                    />
+
+                    <p className="text-xs leading-relaxed text-blue-800">
+                      This is a demonstration payment. No real money
+                      will be charged.
+                    </p>
+                  </div>
+                </div>
+
+                {error && (
+                  <p
+                    role="alert"
+                    className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700"
+                  >
+                    {error}
+                  </p>
+                )}
+
+                <div className="mt-6 space-y-3">
+                  <button
+                    type="button"
+                    onClick={handleSuccessfulPayment}
+                    disabled={processing}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-60"
+                  >
+                    {processing ? (
+                      <LoaderCircle
+                        size={18}
+                        className="animate-spin"
+                      />
+                    ) : (
+                      <CheckCircle2 size={18} />
+                    )}
+                    Simulate Successful Payment
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleFailedPayment}
+                    disabled={processing}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-red-200 bg-white px-5 py-3 font-semibold text-red-600 transition-colors hover:bg-red-50 disabled:opacity-60"
+                  >
+                    <XCircle size={18} />
+                    Simulate Failed Payment
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!processing) {
+                        setPayment(null);
+                        setError(null);
+                      }
+                    }}
+                    disabled={processing}
+                    className="w-full rounded-xl px-5 py-2.5 text-sm font-semibold text-gray-500 transition-colors hover:bg-gray-100 disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+    </>
+  );
+};
 
 // ==========================================
 // BOOKING CARD
@@ -1271,6 +1837,7 @@ const BookingCard = ({
   currentUserName,
   onRate,
   onRetry,
+  onPaymentSuccess,
 }: {
   booking: Booking;
   info?: ProviderInfo;
@@ -1279,9 +1846,9 @@ const BookingCard = ({
   currentUserName?: string;
   onRate: (booking: Booking) => void;
   onRetry: (providerId: string) => void;
+  onPaymentSuccess: () => Promise<void>;
 }) => {
   const provider = booking.providerId;
-
   const providerName = resolveProviderName(booking, info);
   const providerRating = info?.rating ?? provider?.rating ?? 0;
   const providerAvatar = resolveProviderAvatar(booking);
@@ -1300,7 +1867,9 @@ const BookingCard = ({
     booking.status === "Completed" &&
     !booking.hasReview &&
     !reviews.some(
-      (r) => isOwnReview(r) && (!r.bookingId || r.bookingId === booking._id)
+      (review) =>
+        isOwnReview(review) &&
+        (!review.bookingId || review.bookingId === booking._id)
     );
 
   return (
@@ -1311,17 +1880,21 @@ const BookingCard = ({
           <h3 className="text-xl font-bold capitalize text-[#16233B]">
             {booking.service}
           </h3>
+
           <div className="mt-3 flex items-center gap-3">
             <UserAvatar
               key={providerAvatar ?? "none"}
               src={providerAvatar}
               size="md"
             />
+
             <div className="min-w-0">
               <p className="break-words text-sm font-semibold text-[#16233B]">
                 {providerName}
               </p>
+
               <p className="text-xs text-gray-500">Professional</p>
+
               <div className="mt-1">
                 <RatingStars rating={providerRating} />
               </div>
@@ -1340,12 +1913,19 @@ const BookingCard = ({
           Icon={Briefcase}
           capitalize
         />
+
         <DetailItem
           label="Date"
           value={formatDate(booking.bookingDate)}
           Icon={CalendarDays}
         />
-        <DetailItem label="Time" value={booking.bookingTime} Icon={Clock} />
+
+        <DetailItem
+          label="Time"
+          value={booking.bookingTime}
+          Icon={Clock}
+        />
+
         <DetailItem
           label="Price"
           value={`NPR ${booking.price.toLocaleString()}`}
@@ -1358,10 +1938,12 @@ const BookingCard = ({
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#F26B5E]/10 text-[#F26B5E]">
           <MapPin size={18} />
         </span>
+
         <div className="min-w-0">
           <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
             Service Location
           </p>
+
           <p className="mt-0.5 break-words text-sm font-medium text-[#16233B]">
             {booking.address}
           </p>
@@ -1373,10 +1955,17 @@ const BookingCard = ({
         <p className="text-sm font-semibold text-[#16233B]">
           Your Requirement
         </p>
+
         <p className="mt-1.5 whitespace-pre-line break-words text-sm leading-relaxed text-gray-600">
           {booking.description}
         </p>
       </div>
+
+      {/* PAYMENT */}
+      <BookingPayment
+        booking={booking}
+        onPaymentSuccess={onPaymentSuccess}
+      />
 
       {/* REVIEWS */}
       {provider?._id && (
@@ -1388,7 +1977,9 @@ const BookingCard = ({
             currentUserName={currentUserName}
             bookingId={booking._id}
             hasReviewed={booking.hasReview}
-            onWriteReview={canWrite ? () => onRate(booking) : undefined}
+            onWriteReview={
+              canWrite ? () => onRate(booking) : undefined
+            }
             onRetry={() => onRetry(provider._id as string)}
           />
         </div>
@@ -1425,29 +2016,40 @@ const ReviewModal = ({
 
   const activeStars = hovered || rating;
   const trimmedComment = comment.trim();
+
   const canSubmit =
-    rating >= 1 && trimmedComment.length >= MIN_COMMENT && !submitting;
+    rating >= 1 &&
+    trimmedComment.length >= MIN_COMMENT &&
+    !submitting;
 
   // Close with Escape (unless a request is in progress)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !submitting) onClose();
+      if (event.key === "Escape" && !submitting) {
+        onClose();
+      }
     };
+
     window.addEventListener("keydown", onKeyDown);
+
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose, submitting]);
 
   // Lock page scroll while the modal is open
   useEffect(() => {
     const previous = document.body.style.overflow;
+
     document.body.style.overflow = "hidden";
     dialogRef.current?.focus();
+
     return () => {
       document.body.style.overflow = previous;
     };
   }, []);
 
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (
+    event: FormEvent<HTMLFormElement>
+  ) => {
     event.preventDefault();
 
     if (rating < 1) {
@@ -1456,7 +2058,9 @@ const ReviewModal = ({
     }
 
     if (trimmedComment.length < MIN_COMMENT) {
-      setError(`Please write at least ${MIN_COMMENT} characters.`);
+      setError(
+        `Please write at least ${MIN_COMMENT} characters.`
+      );
       return;
     }
 
@@ -1465,10 +2069,17 @@ const ReviewModal = ({
 
     try {
       await createReview(bookingId, rating, trimmedComment);
-      onSuccess({ rating, comment: trimmedComment });
+
+      onSuccess({
+        rating,
+        comment: trimmedComment,
+      });
     } catch (err) {
       setError(
-        getErrorMessage(err, "Could not submit your review. Please try again.")
+        getErrorMessage(
+          err,
+          "Could not submit your review. Please try again."
+        )
       );
     } finally {
       setSubmitting(false);
@@ -1479,7 +2090,12 @@ const ReviewModal = ({
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-[#16233B]/50 p-4 sm:items-center"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !submitting) onClose();
+        if (
+          event.target === event.currentTarget &&
+          !submitting
+        ) {
+          onClose();
+        }
       }}
     >
       <div
@@ -1499,6 +2115,7 @@ const ReviewModal = ({
             >
               Rate your professional
             </h2>
+
             <p className="mt-1 break-words text-sm text-gray-500">
               How was your experience with{" "}
               <span className="font-semibold text-[#16233B]">
@@ -1534,7 +2151,9 @@ const ReviewModal = ({
                   type="button"
                   role="radio"
                   aria-checked={rating === star}
-                  aria-label={`${star} star${star > 1 ? "s" : ""}`}
+                  aria-label={`${star} star${
+                    star > 1 ? "s" : ""
+                  }`}
                   onClick={() => setRating(star)}
                   onMouseEnter={() => setHovered(star)}
                   onFocus={() => setHovered(star)}
@@ -1553,7 +2172,10 @@ const ReviewModal = ({
               ))}
             </div>
 
-            <p className="mt-2 h-5 text-sm text-gray-500" aria-live="polite">
+            <p
+              className="mt-2 h-5 text-sm text-gray-500"
+              aria-live="polite"
+            >
               {activeStars >= 1
                 ? RATING_LABELS[activeStars]
                 : "Select a rating"}
@@ -1568,15 +2190,19 @@ const ReviewModal = ({
             >
               Your review
             </label>
+
             <textarea
               id="review-comment"
               value={comment}
-              onChange={(event) => setComment(event.target.value)}
+              onChange={(event) =>
+                setComment(event.target.value)
+              }
               maxLength={MAX_COMMENT}
               rows={4}
               placeholder="Share what went well and what could be better."
               className="mt-2 w-full resize-none rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm text-[#16233B] placeholder:text-gray-400 focus:border-[#E3A73A] focus:outline-none focus:ring-2 focus:ring-[#E3A73A]/30"
             />
+
             <p className="mt-1 text-right text-xs text-gray-400">
               {comment.length}/{MAX_COMMENT}
             </p>
@@ -1628,13 +2254,19 @@ const BookingSkeleton = () => (
         <div className="h-6 w-40 rounded-lg bg-gray-200" />
         <div className="h-4 w-56 rounded-lg bg-gray-100" />
       </div>
+
       <div className="h-7 w-24 rounded-full bg-gray-200" />
     </div>
+
     <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
-      {[0, 1, 2, 3].map((i) => (
-        <div key={i} className="h-16 rounded-xl bg-gray-100" />
+      {[0, 1, 2, 3].map((item) => (
+        <div
+          key={item}
+          className="h-16 rounded-xl bg-gray-100"
+        />
       ))}
     </div>
+
     <div className="mt-4 h-16 rounded-xl bg-gray-100" />
     <div className="mt-4 h-24 rounded-xl bg-gray-100" />
   </div>
@@ -1650,9 +2282,8 @@ export const CustomerDashboardPage = () => {
   // STATES
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedBooking, setSelectedBooking] = useState<Booking | null>(
-    null
-  );
+  const [selectedBooking, setSelectedBooking] =
+    useState<Booking | null>(null);
 
   // Professional names / ratings / reviews keyed by provider id
   const [providerInfo, setProviderInfo] = useState<
@@ -1666,7 +2297,9 @@ export const CustomerDashboardPage = () => {
   >({});
 
   // Cached user first (instant), then refreshed from /auth/me
-  const [user, setUser] = useState<AuthUser | null>(() => readStoredUser());
+  const [user, setUser] = useState<AuthUser | null>(() =>
+    readStoredUser()
+  );
 
   const displayName = user?.fullname || "Customer";
   const displayContact = user?.email || user?.phone || null;
@@ -1683,7 +2316,11 @@ export const CustomerDashboardPage = () => {
 
     const loadUser = async () => {
       try {
-        const fresh = await getCurrentUser(token, controller.signal);
+        const fresh = await getCurrentUser(
+          token,
+          controller.signal
+        );
+
         setUser((current) => ({ ...current, ...fresh }));
         saveStoredUser(fresh);
       } catch (error) {
@@ -1692,6 +2329,7 @@ export const CustomerDashboardPage = () => {
           navigate("/login");
           return;
         }
+
         // Keep showing cached name / "Customer" on other errors
         if (!controller.signal.aborted) {
           console.error("Failed to load current user:", error);
@@ -1704,21 +2342,28 @@ export const CustomerDashboardPage = () => {
     return () => controller.abort();
   }, [navigate]);
 
-  // LOAD CUSTOMER BOOKINGS
+  // LOAD / REFRESH CUSTOMER BOOKINGS
+  const refreshBookings = useCallback(async () => {
+    const response = await getCustomerBookings();
+    setBookings(response?.data || []);
+  }, []);
+
   useEffect(() => {
     const loadBookings = async () => {
       try {
-        const response = await getCustomerBookings();
-        setBookings(response?.data || []);
+        await refreshBookings();
       } catch (error) {
-        console.error("Failed to load customer bookings:", error);
+        console.error(
+          "Failed to load customer bookings:",
+          error
+        );
       } finally {
         setLoading(false);
       }
     };
 
     loadBookings();
-  }, []);
+  }, [refreshBookings]);
 
   // LOAD PROFESSIONAL NAMES + RATINGS + REVIEWS
   const providerIdsKey = useMemo(
@@ -1726,7 +2371,7 @@ export const CustomerDashboardPage = () => {
       Array.from(
         new Set(
           bookings
-            .map((b) => b.providerId?._id)
+            .map((booking) => booking.providerId?._id)
             .filter((id): id is string => Boolean(id))
         )
       ).join(","),
@@ -1738,13 +2383,17 @@ export const CustomerDashboardPage = () => {
 
     const controller = new AbortController();
 
-    loadProviderInfo(providerIdsKey.split(","), controller.signal).then(
-      (result) => {
-        if (!controller.signal.aborted) {
-          setProviderInfo((current) => ({ ...current, ...result }));
-        }
+    loadProviderInfo(
+      providerIdsKey.split(","),
+      controller.signal
+    ).then((result) => {
+      if (!controller.signal.aborted) {
+        setProviderInfo((current) => ({
+          ...current,
+          ...result,
+        }));
       }
-    );
+    });
 
     return () => controller.abort();
   }, [providerIdsKey]);
@@ -1752,7 +2401,10 @@ export const CustomerDashboardPage = () => {
   // Retry button inside a booking card's review section
   const retryProvider = (providerId: string) => {
     loadProviderInfo([providerId]).then((info) =>
-      setProviderInfo((current) => ({ ...current, ...info }))
+      setProviderInfo((current) => ({
+        ...current,
+        ...info,
+      }))
     );
   };
 
@@ -1772,7 +2424,9 @@ export const CustomerDashboardPage = () => {
 
     setBookings((currentBookings) =>
       currentBookings.map((booking) =>
-        booking._id === bookingId ? { ...booking, hasReview: true } : booking
+        booking._id === bookingId
+          ? { ...booking, hasReview: true }
+          : booking
       )
     );
 
@@ -1791,9 +2445,13 @@ export const CustomerDashboardPage = () => {
 
     // Refresh this professional's rating + reviews after the new review
     const reviewedProviderId = selectedBooking.providerId?._id;
+
     if (reviewedProviderId) {
       loadProviderInfo([reviewedProviderId]).then((info) =>
-        setProviderInfo((current) => ({ ...current, ...info }))
+        setProviderInfo((current) => ({
+          ...current,
+          ...info,
+        }))
       );
     }
 
@@ -1803,7 +2461,8 @@ export const CustomerDashboardPage = () => {
   // STATS (from real bookings)
   const stats = useMemo(() => {
     const count = (status: BookingStatus) =>
-      bookings.filter((b) => b.status === status).length;
+      bookings.filter((booking) => booking.status === status)
+        .length;
 
     return {
       total: bookings.length,
@@ -1823,15 +2482,21 @@ export const CustomerDashboardPage = () => {
 
     for (const booking of bookings) {
       const providerId = booking.providerId?._id;
-      const info = providerId ? providerInfo[providerId] : undefined;
+      const info = providerId
+        ? providerInfo[providerId]
+        : undefined;
 
       const serverReview = info?.reviews.find(
-        (r) =>
-          r.bookingId === booking._id &&
-          (!r.customerId || !currentUserId || r.customerId === currentUserId)
+        (review) =>
+          review.bookingId === booking._id &&
+          (!review.customerId ||
+            !currentUserId ||
+            review.customerId === currentUserId)
       );
 
-      const review = serverReview ?? localReviews[booking._id];
+      const review =
+        serverReview ?? localReviews[booking._id];
+
       if (!review) continue;
 
       items.push({
@@ -1858,7 +2523,9 @@ export const CustomerDashboardPage = () => {
       createOwnershipMatcher({
         userId: idOf(user),
         email: user?.email,
-        bookingIds: new Set(bookings.map((b) => b._id)),
+        bookingIds: new Set(
+          bookings.map((booking) => booking._id)
+        ),
       }),
     [user, bookings]
   );
@@ -1867,23 +2534,40 @@ export const CustomerDashboardPage = () => {
   // refreshed server copy arrives)
   const reviewsByProvider = useMemo(() => {
     const map: Record<string, ReviewRecord[]> = {};
-    for (const [pid, info] of Object.entries(providerInfo)) {
-      map[pid] = [...info.reviews];
+
+    for (const [providerId, info] of Object.entries(providerInfo)) {
+      map[providerId] = [...info.reviews];
     }
-    for (const b of bookings) {
-      const pid = b.providerId?._id;
-      const local = localReviews[b._id];
-      if (!pid || !local) continue;
-      const list = map[pid] ?? [];
-      if (!list.some((r) => r.bookingId === b._id)) list.push(local);
-      map[pid] = list;
+
+    for (const booking of bookings) {
+      const providerId = booking.providerId?._id;
+      const local = localReviews[booking._id];
+
+      if (!providerId || !local) continue;
+
+      const list = map[providerId] ?? [];
+
+      if (
+        !list.some(
+          (review) => review.bookingId === booking._id
+        )
+      ) {
+        list.push(local);
+      }
+
+      map[providerId] = list;
     }
+
     return map;
   }, [providerInfo, bookings, localReviews]);
 
   const reviewsLoading =
     loading ||
-    bookings.some((b) => b.providerId?._id && !providerInfo[b.providerId._id]);
+    bookings.some(
+      (booking) =>
+        booking.providerId?._id &&
+        !providerInfo[booking.providerId._id]
+    );
 
   // ==========================================
   // RENDER
@@ -1896,6 +2580,7 @@ export const CustomerDashboardPage = () => {
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex min-w-0 flex-col leading-tight sm:flex-row sm:items-baseline sm:gap-3">
             <Logo />
+
             <span className="text-xs text-gray-500 sm:text-sm">
               Customer Dashboard
             </span>
@@ -1907,7 +2592,12 @@ export const CustomerDashboardPage = () => {
               aria-label="View profile"
               className="flex min-w-0 items-center gap-2.5 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E3A73A]"
             >
-              <UserAvatar key={avatarSrc ?? "none"} src={avatarSrc} size="sm" />
+              <UserAvatar
+                key={avatarSrc ?? "none"}
+                src={avatarSrc}
+                size="sm"
+              />
+
               <span className="hidden max-w-[160px] truncate text-sm font-semibold text-[#16233B] sm:block">
                 {displayName}
               </span>
@@ -1932,6 +2622,7 @@ export const CustomerDashboardPage = () => {
             <h1 className="text-3xl font-bold text-[#16233B] sm:text-4xl">
               Welcome back! <span aria-hidden="true">👋</span>
             </h1>
+
             <p className="mt-3 text-base text-gray-500">
               Manage your bookings, track service requests, and stay
               connected with your professionals.
@@ -1948,10 +2639,12 @@ export const CustomerDashboardPage = () => {
               <div className="mt-3 h-2 w-24 rounded-full bg-white/30" />
               <div className="mt-2 h-2 w-14 rounded-full bg-white/20" />
             </div>
+
             <div className="absolute bottom-0 left-0 flex h-14 w-32 items-center gap-2 rounded-2xl border border-gray-200 bg-white px-3 shadow-md">
               <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#F26B5E]/10 text-[#F26B5E]">
                 <CheckCircle2 size={17} />
               </span>
+
               <div className="space-y-1.5">
                 <div className="h-2 w-12 rounded-full bg-gray-300" />
                 <div className="h-2 w-8 rounded-full bg-gray-200" />
@@ -1971,18 +2664,21 @@ export const CustomerDashboardPage = () => {
             Icon={ClipboardList}
             accent="bg-[#16233B]/10 text-[#16233B]"
           />
+
           <StatCard
             label="Pending"
             value={stats.pending}
             Icon={Hourglass}
             accent="bg-amber-50 text-amber-600"
           />
+
           <StatCard
             label="Accepted"
             value={stats.accepted}
             Icon={ThumbsUp}
             accent="bg-emerald-50 text-emerald-600"
           />
+
           <StatCard
             label="Completed"
             value={stats.completed}
@@ -1994,19 +2690,27 @@ export const CustomerDashboardPage = () => {
         {/* ACCOUNT */}
         <section className="mb-10 flex flex-col gap-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:p-6">
           <div className="flex min-w-0 items-center gap-4">
-            <UserAvatar key={avatarSrc ?? "none"} src={avatarSrc} size="md" />
+            <UserAvatar
+              key={avatarSrc ?? "none"}
+              src={avatarSrc}
+              size="md"
+            />
+
             <div className="min-w-0">
               <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
                 Account
               </p>
+
               <h2 className="truncate text-lg font-bold text-[#16233B]">
                 {displayName}
               </h2>
+
               {displayContact && (
                 <p className="truncate text-sm text-gray-500">
                   {displayContact}
                 </p>
               )}
+
               <span className="mt-1.5 inline-block rounded-full bg-[#E3A73A]/20 px-2.5 py-0.5 text-xs font-semibold text-[#16233B]">
                 Customer
               </span>
@@ -2021,15 +2725,21 @@ export const CustomerDashboardPage = () => {
               <h2 className="text-2xl font-bold text-[#16233B]">
                 My Bookings
               </h2>
+
               <p className="mt-1 text-sm text-gray-500">
                 Track and manage your service requests.
               </p>
             </div>
+
             <FindProfessionalButton />
           </div>
 
           {loading ? (
-            <div className="space-y-5" role="status" aria-label="Loading">
+            <div
+              className="space-y-5"
+              role="status"
+              aria-label="Loading"
+            >
               <BookingSkeleton />
               <BookingSkeleton />
             </div>
@@ -2038,29 +2748,42 @@ export const CustomerDashboardPage = () => {
               <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#E3A73A]/15 text-[#16233B]">
                 <CalendarDays size={30} />
               </div>
+
               <h3 className="mt-5 text-xl font-bold text-[#16233B]">
                 No bookings yet
               </h3>
+
               <p className="mx-auto mt-2 max-w-md text-sm text-gray-500">
-                You haven't requested any services yet. Your bookings will
-                appear here once you make a request.
+                You haven't requested any services yet. Your bookings
+                will appear here once you make a request.
               </p>
+
               <FindProfessionalButton className="mt-6" />
             </div>
           ) : (
             <div className="space-y-5">
               {bookings.map((booking) => {
-                const pid = booking.providerId?._id;
+                const providerId = booking.providerId?._id;
+
                 return (
                   <BookingCard
                     key={booking._id}
                     booking={booking}
-                    info={pid ? providerInfo[pid] : undefined}
-                    reviews={pid ? (reviewsByProvider[pid] ?? []) : []}
+                    info={
+                      providerId
+                        ? providerInfo[providerId]
+                        : undefined
+                    }
+                    reviews={
+                      providerId
+                        ? (reviewsByProvider[providerId] ?? [])
+                        : []
+                    }
                     isOwnReview={isOwnReview}
                     currentUserName={user?.fullname}
                     onRate={setSelectedBooking}
                     onRetry={retryProvider}
+                    onPaymentSuccess={refreshBookings}
                   />
                 );
               })}
@@ -2082,7 +2805,8 @@ export const CustomerDashboardPage = () => {
         <ReviewModal
           bookingId={selectedBooking._id}
           providerName={
-            providerInfo[selectedBooking.providerId?._id ?? ""]?.name ||
+            providerInfo[selectedBooking.providerId?._id ?? ""]
+              ?.name ||
             selectedBooking.providerId?.email ||
             "Service Provider"
           }

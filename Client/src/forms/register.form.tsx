@@ -25,12 +25,29 @@ import {
 } from "lucide-react";
 
 import { useMutation } from "@tanstack/react-query";
+import type { AxiosError } from "axios";
 
 import { RegisterSchema } from "../schemas/auth.schems";
 
 import type { RegisterInput } from "../types/register.types";
 
 import { registerUser } from "../api/auth.api";
+
+type ApiErrorResponse = {
+  message?: string;
+  error?: Record<string, string> | null;
+  status?: boolean;
+};
+
+type RegisterField =
+  | "fullname"
+  | "phone"
+  | "password"
+  | "confirmPassword"
+  | "role";
+
+const isRegisterField = (field: string): field is RegisterField =>
+  ["fullname", "phone", "password", "confirmPassword", "role"].includes(field);
 
 /* ------------------------------------------------------------------ */
 /*  UI-only helpers                                                    */
@@ -161,9 +178,13 @@ export const RegisterForm = () => {
     return () => cancelAnimationFrame(id);
   }, []);
 
+  const [serverError, setServerError] = useState<string | null>(null);
+
   const {
     register,
     handleSubmit,
+    setError,
+    clearErrors,
     formState: { errors },
   } = useForm<RegisterInput>({
     defaultValues: {
@@ -177,52 +198,56 @@ export const RegisterForm = () => {
     resolver: yupResolver(RegisterSchema),
   });
 
-  const {
-    mutate,
-    isPending,
-    isError,
-  } = useMutation({
+  const { mutate, isPending } = useMutation({
     mutationFn: registerUser,
 
     onSuccess: (response) => {
-      console.log(
-        "Registration response:",
-        response
-      );
-
-      const token =
-        response?.data?.accessToken;
+      const token = response?.data?.accessToken;
 
       if (token) {
-        localStorage.setItem(
-          "access_token",
-          token
-        );
+        localStorage.setItem("access_token", token);
       }
 
       navigate("/login");
     },
 
-    onError: (error: any) => {
-      console.error(
-        "Registration error:",
-        error
-      );
+    onError: (error: AxiosError<ApiErrorResponse>) => {
+      console.error("Registration error:", error);
 
-      console.log(
-        "Backend response:",
-        JSON.stringify(
-          error?.response?.data,
-          null,
-          2
-        )
+      const responseData = error.response?.data;
+
+      // No response usually means the server is unreachable.
+      if (!error.response) {
+        setServerError(
+          "Unable to connect to the server. Please check your connection and try again."
+        );
+        return;
+      }
+
+      // Put backend validation errors under their matching form fields.
+      const fieldErrors = responseData?.error;
+
+      if (fieldErrors && typeof fieldErrors === "object") {
+        Object.entries(fieldErrors).forEach(([field, message]) => {
+          if (isRegisterField(field) && typeof message === "string") {
+            setError(field, {
+              type: "server",
+              message,
+            });
+          }
+        });
+      }
+
+      // Show the backend's actual message (e.g. duplicate phone number).
+      setServerError(
+        responseData?.message || "Registration failed. Please try again."
       );
     },
   });
 
-  const onSubmit: SubmitHandler<
-    RegisterInput
-  > = (formData) => {
+  const onSubmit: SubmitHandler<RegisterInput> = (formData) => {
+    setServerError(null);
+    clearErrors();
     mutate(formData);
   };
 
@@ -359,10 +384,11 @@ export const RegisterForm = () => {
             </p>
           </div>
 
-          {/* ERROR */}
-          {isError && (
+          {/* SERVER ERROR */}
+          {serverError && (
             <div
               role="alert"
+              aria-live="polite"
               className="mt-6 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3"
             >
               <AlertCircle
@@ -371,10 +397,10 @@ export const RegisterForm = () => {
               />
               <div>
                 <p className="text-sm font-semibold text-red-700">
-                  Unable to create your account
+                  Registration failed
                 </p>
-                <p className="mt-0.5 text-xs text-red-600">
-                  Please check your information and try again.
+                <p className="mt-1 text-xs leading-relaxed text-red-600">
+                  {serverError}
                 </p>
               </div>
             </div>
@@ -497,16 +523,6 @@ export const RegisterForm = () => {
 
               <FieldError message={errors.role?.message} />
             </fieldset>
-
-            {/* TERMS */}
-            <label
-              {...rv(
-                700,
-                "group flex cursor-pointer items-start gap-2.5 text-sm text-gray-500"
-              )}
-            >
-              
-            </label>
 
             {/* REGISTER BUTTON */}
             <div {...rv(760)}>

@@ -225,15 +225,18 @@ const slotMinutes = (time: string): number | null => {
 
 // Nepal service hours, 30-minute slots, 10:00–18:00 NPT.
 // Morning ends before noon. Afternoon starts at 12:00. Evening starts at 4:00.
+// Nepal service hours: hourly slots from 09:00–18:00 NPT.
+// Morning ends before noon. Afternoon starts at 12:00. Evening starts at 4:00.
 const buildTimeGroups = (): TimeGroup[] => {
   const morning: TimeSlot[] = [];
   const afternoon: TimeSlot[] = [];
   const evening: TimeSlot[] = [];
 
-  for (let total = 10 * 60; total <= 18 * 60; total += 30) {
+  for (let total = 9 * 60; total <= 18 * 60; total += 60) {
     const hours = Math.floor(total / 60);
     const minutes = total % 60;
     const value = `${pad(hours)}:${pad(minutes)}`;
+
     const slot: TimeSlot = {
       value,
       label: formatDisplayTime(value),
@@ -1288,7 +1291,7 @@ export default function Booking({
             {formatCardDate(form.bookingDate)}
           </p>
         )}
-        <p className="mt-2 text-[11px] text-gray-400">Nepal Time · 10:00 AM – 6:00 PM</p>
+        <p className="mt-2 text-[11px] text-gray-400">Nepal Time · 9:00 AM – 6:00 PM</p>
       </div>
 
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3">

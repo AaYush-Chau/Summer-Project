@@ -40,6 +40,15 @@ app.use(
     crossOriginResourcePolicy: {
       policy: "cross-origin",
     },
+    contentSecurityPolicy: {
+      directives: {
+        formAction: [
+          "'self'",
+          "https://rc-epay.esewa.com.np",
+          "https://epay.esewa.com.np",
+        ],
+      },
+    },
   })
 );
 

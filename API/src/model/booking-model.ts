@@ -75,6 +75,17 @@ const bookingSchema = new mongoose.Schema(
       default: "Pending",
     },
 
+    paymentStatus: {
+      type: String,
+      enum: [
+        "Unpaid",
+        "Pending",
+        "Paid",
+        "Refunded",
+      ],
+      default: "Unpaid",
+    },
+
     // Time when provider accepts or rejects the booking
     statusChangedAt: {
       type: Date,
