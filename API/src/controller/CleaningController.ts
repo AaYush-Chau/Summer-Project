@@ -120,7 +120,7 @@ class CleaningController {
         id,
         updateData,
         {
-          new: true,
+          returnDocument: "after",
           runValidators: true,
         }
       );
@@ -175,7 +175,7 @@ class CleaningController {
           $set: updateData,
         },
         {
-          new: true,
+          returnDocument: "after",
           runValidators: true,
         }
       );

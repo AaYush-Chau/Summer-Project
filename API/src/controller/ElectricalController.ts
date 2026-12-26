@@ -133,7 +133,7 @@ class ElectricalController {
           id,
           updateData,
           {
-            new: true,
+            returnDocument: "after",
             runValidators: true,
           }
         );
@@ -188,7 +188,7 @@ class ElectricalController {
           id,
           { $set: updateData },
           {
-            new: true,
+            returnDocument: "after",
             runValidators: true,
           }
         );

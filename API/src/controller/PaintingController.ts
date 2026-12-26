@@ -128,7 +128,7 @@ class PaintingController {
         id,
         updateData,
         {
-          new: true,
+          returnDocument: "after",
           runValidators: true,
         }
       );
@@ -181,7 +181,7 @@ class PaintingController {
         id,
         { $set: updateData },
         {
-          new: true,
+          returnDocument: "after",
           runValidators: true,
         }
       );

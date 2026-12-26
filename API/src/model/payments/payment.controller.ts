@@ -318,7 +318,7 @@ export const completeDummyPayment = async (
             },
           },
           {
-            new: true,
+            returnDocument: "after",
             session,
           }
         );
@@ -453,7 +453,7 @@ export const failDummyPayment = async (
         },
       },
       {
-        new: true,
+        returnDocument: "after",
       }
     );
 

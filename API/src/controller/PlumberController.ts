@@ -129,7 +129,7 @@ class PlumbController {
         id,
         updateData,
         {
-          new: true,
+          returnDocument: "after",
           runValidators: true,
         }
       );
@@ -183,7 +183,7 @@ class PlumbController {
         id,
         { $set: updateData },
         {
-          new: true,
+          returnDocument: "after",
           runValidators: true,
         }
       );

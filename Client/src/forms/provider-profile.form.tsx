@@ -197,11 +197,11 @@ const validateExperience = (value: string) => {
 
 const validatePrice = (value: string) => {
   const trimmed = value.trim();
-  if (trimmed === "") return "Please enter your price per hour.";
+  if (trimmed === "") return "Please enter your Starting price.";
   const n = Number(trimmed);
   if (Number.isNaN(n) || !Number.isFinite(n))
     return "Please enter a valid hourly price.";
-  if (n < MIN_PRICE) return "Price per hour must be greater than 0.";
+  if (n < MIN_PRICE) return "Starting price must be greater than 0.";
   if (n > MAX_PRICE) return "Please enter a reasonable hourly price.";
 };
 
@@ -562,7 +562,7 @@ export const ProviderProfileForm = () => {
             </div>
           </div>
 
-          {/* Experience + Price Per Hour */}
+          {/* Experience + Starting price */}
           <div
             className="gs-step grid gap-6 sm:grid-cols-2"
             style={{ animationDelay: "0.36s" }}
@@ -612,10 +612,10 @@ export const ProviderProfileForm = () => {
               )}
             </div>
 
-            {/* ========== PRICE PER HOUR (modern UI) ========== */}
+            {/* ========== Starting price (modern UI) ========== */}
             <div>
               <label htmlFor="price" className={labelClass}>
-                Price Per Hour
+                Starting price
               </label>
 
               <div className="group relative">
