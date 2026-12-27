@@ -13,8 +13,7 @@ import cors from "cors";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 
-// MongoDB connection
-import "./config/mongodb";
+
 
 // Express application
 const app: Application = express();

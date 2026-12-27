@@ -21,32 +21,27 @@ import {
   Quote,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-
-import { getProviderProfile } from "../../api/provider.api";
+import {
+  getProviderProfile,
+  getProviderProfileImageUrl,
+} from "../../api/provider.api";
 import {
   getProviderBookings,
   updateBookingStatus,
 } from "../../api/booking.api";
 import { getProviderReviews } from "../../api/review.api";
-import { resolveAssetUrl } from "../../api/user.api";
-
 /* ==========================================================
    TYPES
    ========================================================== */
-
 type Availability = "Available" | "Busy" | "Unavailable";
-
 type BookingStatus =
   | "Pending"
   | "Accepted"
   | "Rejected"
   | "Completed"
   | "Cancelled";
-
 type ActionStatus = "Accepted" | "Rejected" | "Completed";
-
 type BookingFilter = "All" | "Pending" | "Accepted" | "Completed";
-
 type ProviderProfile = {
   id: string;
   name: string;
@@ -59,7 +54,6 @@ type ProviderProfile = {
   availability: Availability;
   imageFilename: string;
 };
-
 type Booking = {
   _id: string;
   service: string;
@@ -74,7 +68,6 @@ type Booking = {
     phone: string;
   };
 };
-
 type Review = {
   id: string;
   rating: number;
@@ -84,21 +77,16 @@ type Review = {
   service: string;
   bookingRef: string;
 };
-
 type UnknownRecord = Record<string, unknown>;
-
 /* ==========================================================
    CONSTANTS / STYLE MAPS
    ========================================================== */
-
 const FALLBACK_NAME = "Service Professional";
-
 const AVAILABILITY_VALUES: Availability[] = [
   "Available",
   "Busy",
   "Unavailable",
 ];
-
 const AVAILABILITY_STYLES: Record<
   Availability,
   { badge: string; dot: string; text: string }
@@ -119,7 +107,6 @@ const AVAILABILITY_STYLES: Record<
     text: "text-red-600",
   },
 };
-
 const STATUS_STYLES: Record<BookingStatus, { badge: string; dot: string }> = {
   Pending: {
     badge: "bg-amber-50 text-amber-700 ring-amber-200/70",
@@ -142,42 +129,30 @@ const STATUS_STYLES: Record<BookingStatus, { badge: string; dot: string }> = {
     dot: "bg-gray-400",
   },
 };
-
 const SERVICE_LABELS: Record<string, string> = {
   plumber: "Plumber",
   electrician: "Electrician",
   cleaner: "Cleaner",
   painter: "Painter",
 };
-
 const FILTERS: BookingFilter[] = ["All", "Pending", "Accepted", "Completed"];
-
 const INITIAL_REVIEWS = 4;
-
 /** Soft layered surface used for all main cards. */
 const CARD =
   "rounded-3xl border border-[#16233B]/5 bg-white shadow-[0_1px_2px_rgba(22,35,59,0.04),0_10px_30px_-14px_rgba(22,35,59,0.14)]";
-
 /** Subtle lift on hover; disabled for reduced-motion users. */
 const HOVER_LIFT =
   "transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_2px_4px_rgba(22,35,59,0.05),0_18px_40px_-16px_rgba(22,35,59,0.22)] motion-reduce:transition-none motion-reduce:hover:translate-y-0";
-
 const FOCUS_RING =
   "focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E3A73A] focus-visible:ring-offset-2";
-
 const BUTTON_PRIMARY = `inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#16233B] px-5 py-2.5 text-sm font-semibold text-white shadow-[0_6px_16px_-8px_rgba(22,35,59,0.6)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#F26B5E] hover:shadow-[0_10px_20px_-10px_rgba(242,107,94,0.7)] ${FOCUS_RING} disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0 disabled:hover:bg-[#16233B] disabled:hover:shadow-none motion-reduce:transition-none motion-reduce:hover:translate-y-0 sm:w-auto`;
-
 const BUTTON_SECONDARY = `inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-gray-600 ring-1 ring-inset ring-gray-200 transition-all duration-200 hover:-translate-y-0.5 hover:bg-red-50 hover:text-red-600 hover:ring-red-200 ${FOCUS_RING} disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0 disabled:hover:bg-white disabled:hover:text-gray-600 disabled:hover:ring-gray-200 motion-reduce:transition-none motion-reduce:hover:translate-y-0 sm:w-auto`;
-
 const BUTTON_GHOST = `inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-white px-5 py-2.5 text-sm font-semibold text-[#16233B] ring-1 ring-inset ring-gray-200 transition-all duration-200 hover:-translate-y-0.5 hover:ring-[#E3A73A] ${FOCUS_RING} disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0 motion-reduce:transition-none motion-reduce:hover:translate-y-0`;
-
 /* ==========================================================
    HELPERS
    ========================================================== */
-
 const isRecord = (value: unknown): value is UnknownRecord =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-
 /** Returns the first non-empty string among the given values. */
 const pickString = (...values: unknown[]): string => {
   for (const value of values) {
@@ -185,24 +160,19 @@ const pickString = (...values: unknown[]): string => {
   }
   return "";
 };
-
 const toNumber = (value: unknown): number => {
   const n = typeof value === "number" ? value : Number(value);
   return Number.isFinite(n) ? n : 0;
 };
-
 const isAvailability = (value: unknown): value is Availability =>
   typeof value === "string" &&
   (AVAILABILITY_VALUES as string[]).includes(value);
-
 const capitalize = (value: string): string =>
   value ? value.charAt(0).toUpperCase() + value.slice(1) : value;
-
 const humanService = (service?: string): string => {
   if (!service) return "Service";
   return SERVICE_LABELS[service.toLowerCase()] ?? capitalize(service);
 };
-
 /** Real name fields on a single object (user-like or provider-like). */
 const readRealName = (source: UnknownRecord | null): string => {
   if (!source) return "";
@@ -211,10 +181,8 @@ const readRealName = (source: UnknownRecord | null): string => {
     .join(" ");
   return pickString(source.fullname, source.fullName, source.name, joined);
 };
-
 const readUsername = (source: UnknownRecord | null): string =>
   source ? pickString(source.username, source.userName) : "";
-
 /** The user object saved at login (same key already used by logout). */
 const readStoredUser = (): UnknownRecord | null => {
   try {
@@ -227,7 +195,6 @@ const readStoredUser = (): UnknownRecord | null => {
     return null;
   }
 };
-
 /**
  * Resolves the professional's actual name.
  * Priority: provider record → populated userId / user → logged-in user
@@ -241,42 +208,39 @@ const getProviderDisplayName = (
   const realName =
     readRealName(provider) || readRealName(owner) || readRealName(storedUser);
   if (realName) return realName;
-
   return (
     readUsername(provider) || readUsername(owner) || readUsername(storedUser)
   );
 };
-
 /** Safely converts the unknown API response into a typed profile. */
 const normalizeProfile = (response: unknown): ProviderProfile | null => {
-  const payload =
+  const data =
     isRecord(response) && isRecord(response.data) ? response.data : response;
+  if (!isRecord(data)) return null;
+  // /provider/details returns { profile, accountStatus, verificationStatus, ... }
+  const payload = "profile" in data ? data.profile : data;
   if (!isRecord(payload)) return null;
-
   const owner = isRecord(payload.userId)
     ? payload.userId
     : isRecord(payload.user)
       ? payload.user
       : null;
-
-  const name = getProviderDisplayName(payload, owner, readStoredUser());
-
+  const storedUser = readStoredUser();
+  const name = getProviderDisplayName(payload, owner, storedUser);
   if (!name && import.meta.env?.DEV) {
     console.warn(
       "No provider name found in /provider/details response. Keys:",
       Object.keys(payload)
     );
   }
-
   const image = isRecord(payload.profileImage)
     ? pickString(payload.profileImage.filename)
     : "";
-
   return {
     id: pickString(payload._id, payload.id, payload.providerId),
     name,
-    email: pickString(payload.email, owner?.email),
-    phone: pickString(payload.phone, owner?.phone),
+    email: pickString(payload.email, owner?.email, storedUser?.email),
+    phone: pickString(payload.phone, owner?.phone, storedUser?.phone),
     location: pickString(payload.location, payload.address, payload.city),
     service: pickString(payload.service),
     experience: toNumber(payload.experience),
@@ -287,7 +251,6 @@ const normalizeProfile = (response: unknown): ProviderProfile | null => {
     imageFilename: image,
   };
 };
-
 const formatBookingDate = (date: string): string => {
   if (!date) return "—";
   const parsed = new Date(date);
@@ -299,7 +262,6 @@ const formatBookingDate = (date: string): string => {
     day: "numeric",
   });
 };
-
 /** "Today" / "Tomorrow" / "Yesterday" or the short date. */
 const relativeDay = (date: string): { label: string; soon: boolean } => {
   const parsed = new Date(date);
@@ -316,7 +278,6 @@ const relativeDay = (date: string): { label: string; soon: boolean } => {
   if (diff === -1) return { label: "Yesterday", soon: false };
   return { label: formatBookingDate(date), soon: false };
 };
-
 const formatBookingTime = (time: string): string => {
   if (!time) return "—";
   if (/[ap]m/i.test(time)) return time.trim().toUpperCase();
@@ -328,7 +289,6 @@ const formatBookingTime = (time: string): string => {
   const h12 = hour % 12 === 0 ? 12 : hour % 12;
   return `${h12}:${String(minute).padStart(2, "0")} ${period}`;
 };
-
 const formatNPR = (amount: number): string => {
   if (!Number.isFinite(amount)) return "NPR 0";
   try {
@@ -337,29 +297,24 @@ const formatNPR = (amount: number): string => {
     return `NPR ${amount.toLocaleString()}`;
   }
 };
-
 const initialsFrom = (name: string): string => {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "GS";
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 };
-
 const getGreeting = (): string => {
   const hour = new Date().getHours();
   if (hour < 12) return "Good morning";
   if (hour < 17) return "Good afternoon";
   return "Good evening";
 };
-
 const firstNameOf = (name: string): string => name.trim().split(/\s+/)[0];
-
 const CUSTOMER_TINTS = [
   "bg-[#16233B]/10 text-[#16233B]",
   "bg-[#E3A73A]/20 text-[#8A5F0F]",
   "bg-[#F26B5E]/15 text-[#C23E31]",
 ] as const;
-
 const tintFor = (name: string): string => {
   let hash = 0;
   for (let i = 0; i < name.length; i += 1) {
@@ -367,9 +322,7 @@ const tintFor = (name: string): string => {
   }
   return CUSTOMER_TINTS[hash % CUSTOMER_TINTS.length];
 };
-
 /* ---------- Reviews ---------- */
-
 /** Finds the review array in common response shapes. */
 const extractList = (response: unknown): unknown[] => {
   if (Array.isArray(response)) return response;
@@ -384,16 +337,13 @@ const extractList = (response: unknown): unknown[] => {
   }
   return [];
 };
-
 const firstRecord = (...values: unknown[]): UnknownRecord | null => {
   for (const value of values) if (isRecord(value)) return value;
   return null;
 };
-
 const normalizeReviews = (response: unknown): Review[] =>
   extractList(response).reduce<Review[]>((acc, raw, index) => {
     if (!isRecord(raw)) return acc;
-
     const customer = firstRecord(
       raw.customerId,
       raw.customer,
@@ -401,7 +351,6 @@ const normalizeReviews = (response: unknown): Review[] =>
       raw.user
     );
     const booking = firstRecord(raw.bookingId, raw.booking);
-
     acc.push({
       id: pickString(raw._id, raw.id) || `review-${index}`,
       rating: Math.min(5, Math.max(0, toNumber(raw.rating))),
@@ -417,7 +366,6 @@ const normalizeReviews = (response: unknown): Review[] =>
     });
     return acc;
   }, []);
-
 const formatReviewDate = (date: string): string => {
   if (!date) return "";
   const parsed = new Date(date);
@@ -428,38 +376,31 @@ const formatReviewDate = (date: string): string => {
     day: "numeric",
   });
 };
-
 const ratingMessage = (average: number): string => {
   if (average >= 4.5) return "Excellent service rating";
   if (average >= 4) return "Very good service rating";
   if (average >= 3) return "Good service rating";
   return "Room to grow your rating";
 };
-
 /* ==========================================================
    SMALL PRESENTATIONAL COMPONENTS
    ========================================================== */
-
 const SkeletonBlock = ({ className = "" }: { className?: string }) => (
   <div
     className={`animate-pulse rounded-xl bg-[#16233B]/[0.07] motion-reduce:animate-none ${className}`}
   />
 );
-
 type AvatarProps = {
   src: string | null;
   name: string;
   className: string;
   textClassName: string;
 };
-
 const Avatar = ({ src, name, className, textClassName }: AvatarProps) => {
   const [failed, setFailed] = useState(false);
-
   useEffect(() => {
     setFailed(false);
   }, [src]);
-
   return (
     <div className={`shrink-0 overflow-hidden rounded-full ${className}`}>
       {src && !failed ? (
@@ -482,7 +423,6 @@ const Avatar = ({ src, name, className, textClassName }: AvatarProps) => {
     </div>
   );
 };
-
 const CustomerAvatar = ({ name }: { name: string }) => (
   <div
     className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-sm font-bold sm:h-14 sm:w-14 sm:text-base ${tintFor(name)}`}
@@ -491,7 +431,6 @@ const CustomerAvatar = ({ name }: { name: string }) => (
     {initialsFrom(name)}
   </div>
 );
-
 const StatusBadge = ({ status }: { status: BookingStatus }) => {
   const style = STATUS_STYLES[status] ?? STATUS_STYLES.Cancelled;
   return (
@@ -506,7 +445,6 @@ const StatusBadge = ({ status }: { status: BookingStatus }) => {
     </span>
   );
 };
-
 const AvailabilityBadge = ({
   availability,
 }: {
@@ -525,13 +463,11 @@ const AvailabilityBadge = ({
     </span>
   );
 };
-
 type InfoChipProps = {
   Icon: LucideIcon;
   children: ReactNode;
   href?: string;
 };
-
 const InfoChip = ({ Icon, children, href }: InfoChipProps) => {
   const className = `inline-flex max-w-full items-center gap-1.5 rounded-full bg-[#F7F4EE] px-3 py-1.5 text-xs font-medium text-[#16233B]`;
   const content = (
@@ -540,7 +476,6 @@ const InfoChip = ({ Icon, children, href }: InfoChipProps) => {
       <span className="truncate">{children}</span>
     </>
   );
-
   return href ? (
     <a
       href={href}
@@ -552,18 +487,15 @@ const InfoChip = ({ Icon, children, href }: InfoChipProps) => {
     <span className={className}>{content}</span>
   );
 };
-
 /* ==========================================================
    EMPTY / ERROR STATES
    ========================================================== */
-
 type EmptyStateProps = {
   Icon: LucideIcon;
   title: string;
   message: string;
   action?: ReactNode;
 };
-
 const EmptyState = ({ Icon, title, message, action }: EmptyStateProps) => (
   <div className={`${CARD} px-6 py-12 text-center sm:py-16`}>
     <div className="relative mx-auto h-20 w-20">
@@ -582,14 +514,12 @@ const EmptyState = ({ Icon, title, message, action }: EmptyStateProps) => (
     {action && <div className="mt-6 flex justify-center">{action}</div>}
   </div>
 );
-
 type ErrorStateProps = {
   title: string;
   message: string;
   onRetry: () => void;
   retrying?: boolean;
 };
-
 const ErrorState = ({ title, message, onRetry, retrying }: ErrorStateProps) => (
   <div
     role="alert"
@@ -621,11 +551,9 @@ const ErrorState = ({ title, message, onRetry, retrying }: ErrorStateProps) => (
     </button>
   </div>
 );
-
 /* ==========================================================
    LOADING SKELETON
    ========================================================== */
-
 const BookingCardSkeleton = () => (
   <div className={`${CARD} p-5 sm:p-6`}>
     <div className="flex items-center justify-between">
@@ -658,7 +586,6 @@ const BookingCardSkeleton = () => (
     </div>
   </div>
 );
-
 const LoadingSkeleton = () => (
   <div
     className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-10"
@@ -666,14 +593,12 @@ const LoadingSkeleton = () => (
     aria-busy="true"
   >
     <span className="sr-only">Loading your dashboard…</span>
-
     {/* Welcome */}
     <div className="space-y-3">
       <SkeletonBlock className="h-9 w-72 max-w-full" />
       <SkeletonBlock className="h-4 w-96 max-w-full" />
       <SkeletonBlock className="h-7 w-24 !rounded-full" />
     </div>
-
     {/* Hero */}
     <div className={`${CARD} mt-8 overflow-hidden`}>
       <SkeletonBlock className="h-28 !rounded-none sm:h-36" />
@@ -692,7 +617,6 @@ const LoadingSkeleton = () => (
         </div>
       </div>
     </div>
-
     {/* Metrics */}
     <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3 sm:gap-5">
       {[0, 1, 2].map((i) => (
@@ -706,7 +630,6 @@ const LoadingSkeleton = () => (
         </div>
       ))}
     </div>
-
     {/* Bookings */}
     <div className="mt-12 space-y-5">
       <div className="flex items-end justify-between">
@@ -723,18 +646,15 @@ const LoadingSkeleton = () => (
     </div>
   </div>
 );
-
 /* ==========================================================
    HEADER
    ========================================================== */
-
 type DashboardHeaderProps = {
   providerName?: string;
   availability?: Availability;
   profileImageSrc: string | null;
   onLogout: () => void;
 };
-
 const DashboardHeader = ({
   providerName,
   availability,
@@ -756,7 +676,6 @@ const DashboardHeader = ({
           Professional Dashboard
         </span>
       </div>
-
       {/* Identity + logout */}
       <div className="flex items-center gap-2 sm:gap-3">
         {providerName !== undefined ? (
@@ -797,7 +716,6 @@ const DashboardHeader = ({
             </div>
           </div>
         )}
-
         <button
           type="button"
           onClick={onLogout}
@@ -811,11 +729,9 @@ const DashboardHeader = ({
     </div>
   </header>
 );
-
 /* ==========================================================
    WELCOME
    ========================================================== */
-
 const WelcomeSection = ({
   name,
   hasRealName,
@@ -841,17 +757,14 @@ const WelcomeSection = ({
     </div>
   </section>
 );
-
 /* ==========================================================
    PROFILE HERO
    ========================================================== */
-
 type ProfileHeroProps = {
   profile: ProviderProfile;
   providerName: string;
   imageSrc: string | null;
 };
-
 const ProfileHero = ({ profile, providerName, imageSrc }: ProfileHeroProps) => (
   <section
     aria-label="Professional profile"
@@ -866,7 +779,6 @@ const ProfileHero = ({ profile, providerName, imageSrc }: ProfileHeroProps) => (
       <div className="absolute -bottom-24 left-1/4 h-52 w-52 rounded-full bg-[#E3A73A]/20 blur-3xl" />
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_1px_1px,rgba(255,255,255,0.07)_1px,transparent_0)] [background-size:20px_20px]" />
     </div>
-
     <div className="px-5 pb-6 sm:px-8 sm:pb-8">
       <div className="relative z-10 -mt-12 flex flex-col gap-3 sm:-mt-[52px] sm:flex-row sm:items-start sm:gap-6">
         <Avatar
@@ -875,7 +787,6 @@ const ProfileHero = ({ profile, providerName, imageSrc }: ProfileHeroProps) => (
           className="h-24 w-24 border-4 border-white bg-white shadow-[0_8px_24px_-8px_rgba(22,35,59,0.35)] sm:h-[104px] sm:w-[104px]"
           textClassName="text-3xl"
         />
-
         {/* starts below the cover on desktop */}
         <div className="min-w-0 flex-1 sm:mt-[60px]">
           <h2 className="break-words text-xl font-bold tracking-tight text-[#16233B] sm:text-2xl">
@@ -885,12 +796,10 @@ const ProfileHero = ({ profile, providerName, imageSrc }: ProfileHeroProps) => (
             Professional {humanService(profile.service)}
           </p>
         </div>
-
         <div className="sm:mt-[64px]">
           <AvailabilityBadge availability={profile.availability} />
         </div>
       </div>
-
       <div className="mt-5 flex flex-wrap items-center gap-2">
         <InfoChip Icon={Briefcase}>{humanService(profile.service)}</InfoChip>
         <InfoChip Icon={Clock}>
@@ -914,11 +823,9 @@ const ProfileHero = ({ profile, providerName, imageSrc }: ProfileHeroProps) => (
     </div>
   </section>
 );
-
 /* ==========================================================
    PROFILE METRIC CARD
    ========================================================== */
-
 type ProfileMetricCardProps = {
   Icon: LucideIcon;
   label: string;
@@ -926,13 +833,11 @@ type ProfileMetricCardProps = {
   hint: string;
   tone: "navy" | "gold" | "coral";
 };
-
 const METRIC_TONES = {
   navy: { icon: "bg-[#16233B]/10 text-[#16233B]", glow: "bg-[#16233B]/10" },
   gold: { icon: "bg-[#E3A73A]/20 text-[#9A6B0E]", glow: "bg-[#E3A73A]/25" },
   coral: { icon: "bg-[#F26B5E]/15 text-[#C23E31]", glow: "bg-[#F26B5E]/20" },
 } as const;
-
 const ProfileMetricCard = ({
   Icon,
   label,
@@ -966,11 +871,9 @@ const ProfileMetricCard = ({
     </div>
   );
 };
-
 /* ==========================================================
    BOOKING STATS
    ========================================================== */
-
 type BookingStatsProps = {
   stats: {
     total: number;
@@ -979,7 +882,6 @@ type BookingStatsProps = {
     completed: number;
   };
 };
-
 const BookingStats = ({ stats }: BookingStatsProps) => {
   const items = [
     { label: "Total Requests", value: stats.total, dot: "bg-[#16233B]" },
@@ -987,7 +889,6 @@ const BookingStats = ({ stats }: BookingStatsProps) => {
     { label: "Accepted", value: stats.accepted, dot: "bg-emerald-500" },
     { label: "Completed", value: stats.completed, dot: "bg-blue-500" },
   ];
-
   return (
     <dl
       className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl bg-[#16233B]/5 shadow-[0_1px_2px_rgba(22,35,59,0.04)] sm:grid-cols-4"
@@ -1013,17 +914,14 @@ const BookingStats = ({ stats }: BookingStatsProps) => {
     </dl>
   );
 };
-
 /* ==========================================================
    BOOKING FILTERS
    ========================================================== */
-
 type BookingFiltersProps = {
   filter: BookingFilter;
   counts: Record<BookingFilter, number>;
   onChange: (filter: BookingFilter) => void;
 };
-
 const BookingFilters = ({ filter, counts, onChange }: BookingFiltersProps) => (
   <div className="-mx-4 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:px-0 [&::-webkit-scrollbar]:hidden">
     <div
@@ -1059,18 +957,15 @@ const BookingFilters = ({ filter, counts, onChange }: BookingFiltersProps) => (
     </div>
   </div>
 );
-
 /* ==========================================================
    BOOKING CARD
    ========================================================== */
-
 type BookingCardProps = {
   booking: Booking;
   updating: boolean;
   disabled: boolean;
   onUpdate: (status: ActionStatus) => void;
 };
-
 const DetailTile = ({
   Icon,
   label,
@@ -1090,7 +985,6 @@ const DetailTile = ({
     </p>
   </div>
 );
-
 const BookingCard = ({
   booking,
   updating,
@@ -1100,7 +994,6 @@ const BookingCard = ({
   const customerName = booking.customerId?.fullname || "Customer";
   const customerPhone = booking.customerId?.phone;
   const day = relativeDay(booking.bookingDate);
-
   return (
     <article
       className={`${CARD} p-5 sm:p-6 ${HOVER_LIFT}`}
@@ -1118,7 +1011,6 @@ const BookingCard = ({
           {day.label}
         </span>
       </div>
-
       {/* Customer */}
       <div className="mt-4 flex items-center gap-3.5">
         <CustomerAvatar name={customerName} />
@@ -1140,7 +1032,6 @@ const BookingCard = ({
           )}
         </div>
       </div>
-
       {/* Service / date / time */}
       <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
         <DetailTile
@@ -1159,7 +1050,6 @@ const BookingCard = ({
           value={formatBookingTime(booking.bookingTime)}
         />
       </div>
-
       {/* Address */}
       <div className="mt-5 flex items-start gap-2.5">
         <MapPin
@@ -1172,7 +1062,6 @@ const BookingCard = ({
           <p className="break-words text-sm text-gray-600">{booking.address}</p>
         </div>
       </div>
-
       {/* Requirement */}
       <div className="mt-4 flex items-start gap-3 rounded-2xl bg-[#F7F4EE] px-4 py-3.5">
         <ClipboardList
@@ -1189,7 +1078,6 @@ const BookingCard = ({
           </p>
         </div>
       </div>
-
       {/* Price + actions */}
       <div className="mt-5 flex flex-col gap-4 border-t border-[#16233B]/5 pt-5 sm:flex-row sm:items-center sm:justify-between">
         <div>
@@ -1200,7 +1088,6 @@ const BookingCard = ({
             {formatNPR(booking.price)}
           </p>
         </div>
-
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
           {booking.status === "Pending" && (
             <>
@@ -1239,7 +1126,6 @@ const BookingCard = ({
               </button>
             </>
           )}
-
           {booking.status === "Accepted" && (
             <button
               type="button"
@@ -1265,7 +1151,6 @@ const BookingCard = ({
               )}
             </button>
           )}
-
           {booking.status === "Completed" && (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50/70 px-3.5 py-2 text-sm font-medium text-emerald-700">
               <CheckCircle size={15} aria-hidden="true" />
@@ -1277,11 +1162,9 @@ const BookingCard = ({
     </article>
   );
 };
-
 /* ==========================================================
    REVIEWS
    ========================================================== */
-
 const RatingStars = ({
   value,
   size = 16,
@@ -1311,7 +1194,6 @@ const RatingStars = ({
     </span>
   );
 };
-
 const RatingDistribution = ({
   counts,
   total,
@@ -1348,7 +1230,6 @@ const RatingDistribution = ({
     })}
   </ul>
 );
-
 const ReviewSummary = ({ reviews }: { reviews: Review[] }) => {
   const total = reviews.length;
   const average = total
@@ -1357,7 +1238,6 @@ const ReviewSummary = ({ reviews }: { reviews: Review[] }) => {
   const counts = [5, 4, 3, 2, 1].map(
     (stars) => reviews.filter((r) => Math.round(r.rating) === stars).length
   );
-
   return (
     <div className={`${CARD} relative overflow-hidden p-6`}>
       <div
@@ -1381,7 +1261,6 @@ const ReviewSummary = ({ reviews }: { reviews: Review[] }) => {
         <p className="mt-1 text-sm font-semibold text-[#16233B]">
           {ratingMessage(average)}
         </p>
-
         <div className="mt-6 border-t border-[#16233B]/5 pt-5">
           <RatingDistribution counts={counts} total={total} />
         </div>
@@ -1389,7 +1268,6 @@ const ReviewSummary = ({ reviews }: { reviews: Review[] }) => {
     </div>
   );
 };
-
 const ReviewCard = ({ review }: { review: Review }) => {
   const date = formatReviewDate(review.createdAt);
   const tag =
@@ -1398,7 +1276,6 @@ const ReviewCard = ({ review }: { review: Review }) => {
       : review.bookingRef
         ? `Booking #${review.bookingRef.slice(-6).toUpperCase()}`
         : "";
-
   return (
     <article className={`${CARD} !rounded-2xl p-5 sm:p-6 ${HOVER_LIFT}`}>
       <div className="flex items-start gap-3.5">
@@ -1421,7 +1298,6 @@ const ReviewCard = ({ review }: { review: Review }) => {
           <RatingStars value={review.rating} size={15} className="mt-2" />
         </div>
       </div>
-
       {review.comment ? (
         <div className="mt-4 flex items-start gap-3 rounded-2xl bg-[#F7F4EE] px-4 py-3.5">
           <Quote
@@ -1438,7 +1314,6 @@ const ReviewCard = ({ review }: { review: Review }) => {
           No written feedback provided.
         </p>
       )}
-
       {tag && (
         <span className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-[#16233B]/[0.05] px-3 py-1 text-xs font-medium text-[#16233B]">
           <Briefcase size={12} className="text-gray-500" aria-hidden="true" />
@@ -1448,7 +1323,6 @@ const ReviewCard = ({ review }: { review: Review }) => {
     </article>
   );
 };
-
 const ReviewLoadingSkeleton = () => (
   <div
     className="grid grid-cols-1 gap-5 lg:grid-cols-[340px_1fr]"
@@ -1484,7 +1358,6 @@ const ReviewLoadingSkeleton = () => (
     </div>
   </div>
 );
-
 type ReviewSectionProps = {
   reviews: Review[];
   loading: boolean;
@@ -1492,7 +1365,6 @@ type ReviewSectionProps = {
   refreshing: boolean;
   onRefresh: () => void;
 };
-
 const ReviewSection = ({
   reviews,
   loading,
@@ -1501,7 +1373,6 @@ const ReviewSection = ({
   onRefresh,
 }: ReviewSectionProps) => {
   const [expanded, setExpanded] = useState(false);
-
   const sorted = useMemo(
     () =>
       [...reviews].sort((a, b) => {
@@ -1512,7 +1383,6 @@ const ReviewSection = ({
     [reviews]
   );
   const visible = expanded ? sorted : sorted.slice(0, INITIAL_REVIEWS);
-
   return (
     <section className="mt-12" aria-labelledby="reviews-heading">
       <div className="flex items-end justify-between gap-4">
@@ -1541,7 +1411,6 @@ const ReviewSection = ({
           />
         </button>
       </div>
-
       <div className="mt-6">
         {loading ? (
           <ReviewLoadingSkeleton />
@@ -1588,11 +1457,9 @@ const ReviewSection = ({
     </section>
   );
 };
-
 /* ==========================================================
    PAGE SHELL (background depth)
    ========================================================== */
-
 const PageShell = ({ children }: { children: ReactNode }) => (
   <main className="relative min-h-screen bg-[#F7F4EE]">
     <div
@@ -1606,36 +1473,27 @@ const PageShell = ({ children }: { children: ReactNode }) => (
     <div className="relative">{children}</div>
   </main>
 );
-
 /* ==========================================================
    MAIN COMPONENT
    ========================================================== */
-
 export const ProfessionalDashboardPage = () => {
   const navigate = useNavigate();
-
   const [profile, setProfile] = useState<ProviderProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [profileError, setProfileError] = useState("");
-
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [bookingLoading, setBookingLoading] = useState(true);
   const [bookingError, setBookingError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
-
   const [statusUpdating, setStatusUpdating] = useState<string | null>(null);
   const [actionError, setActionError] = useState("");
   const [filter, setFilter] = useState<BookingFilter>("All");
-
   const [reviews, setReviews] = useState<Review[]>([]);
   const [reviewsLoading, setReviewsLoading] = useState(true);
   const [reviewsError, setReviewsError] = useState(false);
   const [reviewsRefreshing, setReviewsRefreshing] = useState(false);
-
   const providerId = profile?.id ?? "";
-
   /* -------------------- LOADERS -------------------- */
-
   const loadProfile = async () => {
     setLoading(true);
     setProfileError("");
@@ -1649,7 +1507,6 @@ export const ProfessionalDashboardPage = () => {
       setLoading(false);
     }
   };
-
   const loadBookings = async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
     else setBookingLoading(true);
@@ -1666,7 +1523,6 @@ export const ProfessionalDashboardPage = () => {
       else setBookingLoading(false);
     }
   };
-
   const loadReviews = async (isRefresh = false) => {
     if (!providerId) {
       setReviewsLoading(false);
@@ -1687,13 +1543,11 @@ export const ProfessionalDashboardPage = () => {
       setReviewsRefreshing(false);
     }
   };
-
   useEffect(() => {
     loadProfile();
     loadBookings();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
   // Reviews load once the provider profile (and its id) is available.
   // Kept above the early returns (rules of hooks).
   useEffect(() => {
@@ -1701,16 +1555,12 @@ export const ProfessionalDashboardPage = () => {
     loadReviews();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, providerId]);
-
   const handleRefreshBookings = () => loadBookings(true);
-
   const handleRetryAll = () => {
     loadProfile();
     loadBookings(false);
   };
-
   /* -------------------- ACTIONS -------------------- */
-
   const handleBookingStatus = async (
     bookingId: string,
     status: ActionStatus
@@ -1732,23 +1582,18 @@ export const ProfessionalDashboardPage = () => {
       setStatusUpdating(null);
     }
   };
-
   const handleLogout = () => {
     localStorage.removeItem("access_token");
     localStorage.removeItem("user");
     navigate("/login");
   };
-
   /* -------------------- DERIVED -------------------- */
-
   const providerName = profile?.name || FALLBACK_NAME;
-
-  const profileImageSrc = resolveAssetUrl(
-    profile?.imageFilename
-      ? `uploads/images/provider/${profile.imageFilename}`
-      : null
-  );
-
+  // Provider profile images are served by the public provider image endpoint.
+  // profile.id is the ProfessionalProfile MongoDB _id, not the User _id.
+  const profileImageSrc = profile?.id
+    ? getProviderProfileImageUrl(profile.id)
+    : null;
   const bookingStats = useMemo(
     () => ({
       total: bookings.length,
@@ -1758,7 +1603,6 @@ export const ProfessionalDashboardPage = () => {
     }),
     [bookings]
   );
-
   const filteredBookings = useMemo(
     () =>
       filter === "All"
@@ -1766,16 +1610,13 @@ export const ProfessionalDashboardPage = () => {
         : bookings.filter((b) => b.status === filter),
     [bookings, filter]
   );
-
   const filterCounts: Record<BookingFilter, number> = {
     All: bookingStats.total,
     Pending: bookingStats.pending,
     Accepted: bookingStats.accepted,
     Completed: bookingStats.completed,
   };
-
   /* ==================== RENDER: LOADING ==================== */
-
   if (loading) {
     return (
       <PageShell>
@@ -1788,9 +1629,7 @@ export const ProfessionalDashboardPage = () => {
       </PageShell>
     );
   }
-
   /* ==================== RENDER: PROFILE ERROR ==================== */
-
   if (!profile) {
     return (
       <PageShell>
@@ -1809,9 +1648,7 @@ export const ProfessionalDashboardPage = () => {
       </PageShell>
     );
   }
-
   /* ==================== RENDER: MAIN ==================== */
-
   return (
     <PageShell>
       <DashboardHeader
@@ -1820,14 +1657,12 @@ export const ProfessionalDashboardPage = () => {
         profileImageSrc={profileImageSrc}
         onLogout={handleLogout}
       />
-
       <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-10">
         <WelcomeSection
           name={providerName}
           hasRealName={Boolean(profile.name)}
           availability={profile.availability}
         />
-
         <div className="mt-8">
           <ProfileHero
             profile={profile}
@@ -1835,7 +1670,6 @@ export const ProfessionalDashboardPage = () => {
             imageSrc={profileImageSrc}
           />
         </div>
-
         {/* Profile metrics */}
         <section
           className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3 sm:gap-5"
@@ -1865,7 +1699,6 @@ export const ProfessionalDashboardPage = () => {
             hint="Starting rate for your service"
           />
         </section>
-
         {/* ============ BOOKING REQUESTS ============ */}
         <section className="mt-12" aria-labelledby="bookings-heading">
           <div className="flex items-end justify-between gap-4">
@@ -1880,7 +1713,6 @@ export const ProfessionalDashboardPage = () => {
                 Manage incoming customer requests
               </p>
             </div>
-
             <button
               type="button"
               onClick={handleRefreshBookings}
@@ -1902,7 +1734,6 @@ export const ProfessionalDashboardPage = () => {
               </span>
             </button>
           </div>
-
           {/* Action error */}
           {actionError && (
             <div
@@ -1927,7 +1758,6 @@ export const ProfessionalDashboardPage = () => {
               </button>
             </div>
           )}
-
           {/* Stats + filters */}
           {!bookingLoading && !bookingError && bookings.length > 0 && (
             <div className="mt-6 space-y-5">
@@ -1939,7 +1769,6 @@ export const ProfessionalDashboardPage = () => {
               />
             </div>
           )}
-
           {/* List / states */}
           <div className="mt-5">
             {bookingLoading ? (
@@ -2012,7 +1841,6 @@ export const ProfessionalDashboardPage = () => {
             )}
           </div>
         </section>
-
         {/* ============ CUSTOMER REVIEWS ============ */}
         <ReviewSection
           reviews={reviews}
@@ -2025,5 +1853,4 @@ export const ProfessionalDashboardPage = () => {
     </PageShell>
   );
 };
-
 export default ProfessionalDashboardPage;

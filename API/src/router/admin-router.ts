@@ -1,12 +1,13 @@
-
 import { Router } from "express";
 
 import AuthCheck from "../middleware/Auth";
 import AdminController from "../controller/AdminController";
+import AdminProviderController from "../controller/AdminProviderController";
 
 const adminRouter = Router();
 
 const adminCtrl = new AdminController();
+const adminProviderCtrl = new AdminProviderController();
 
 // Dashboard
 adminRouter.get(
@@ -26,7 +27,21 @@ adminRouter.get(
 adminRouter.get(
   "/providers",
   AuthCheck(["admin"]),
-  adminCtrl.getProviders
+  adminProviderCtrl.listProviders
+);
+
+// Provider verification documents
+adminRouter.get(
+  "/providers/:id/documents/:key",
+  AuthCheck(["admin"]),
+  adminProviderCtrl.getDocument
+);
+
+// Approve or reject provider
+adminRouter.patch(
+  "/providers/:id/verification",
+  AuthCheck(["admin"]),
+  adminProviderCtrl.reviewProvider
 );
 
 // Bookings
@@ -58,4 +73,3 @@ adminRouter.delete(
 );
 
 export default adminRouter;
-

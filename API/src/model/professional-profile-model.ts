@@ -1,4 +1,38 @@
+
 import mongoose from "mongoose";
+
+// Reusable schema for uploaded files
+const uploadedFileSchema = new mongoose.Schema(
+  {
+    originalName: {
+      type: String,
+      trim: true,
+    },
+
+    filename: {
+      type: String,
+      trim: true,
+    },
+
+    size: {
+      type: Number,
+      min: 0,
+    },
+
+    mimetype: {
+      type: String,
+      trim: true,
+    },
+
+    path: {
+      type: String,
+      trim: true,
+    },
+  },
+  {
+    _id: false,
+  }
+);
 
 const professionalProfileSchema = new mongoose.Schema(
   {
@@ -6,7 +40,7 @@ const professionalProfileSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       required: true,
-      unique: true, // one profile per user
+      unique: true,
     },
 
     email: {
@@ -39,11 +73,27 @@ const professionalProfileSchema = new mongoose.Schema(
       min: 0,
     },
 
+    // Provider profile image
     profileImage: {
-      originalName: String,
-      filename: String,
-      size: Number,
-      destination: String,
+      type: uploadedFileSchema,
+      default: null,
+    },
+
+    // Citizenship documents
+    citizenshipFront: {
+      type: uploadedFileSchema,
+      default: null,
+    },
+
+    citizenshipBack: {
+      type: uploadedFileSchema,
+      default: null,
+    },
+
+    // Professional certificate
+    professionalCertificate: {
+      type: uploadedFileSchema,
+      default: null,
     },
 
     availability: {
@@ -51,15 +101,38 @@ const professionalProfileSchema = new mongoose.Schema(
       enum: ["Available", "Busy", "Unavailable"],
       default: "Available",
     },
+
+    // Admin verification
+    verificationStatus: {
+      type: String,
+      enum: ["pending", "approved", "rejected"],
+      default: "pending",
+    },
+
+    rejectionReason: {
+      type: String,
+      trim: true,
+      default: null,
+    },
+
+    reviewedAt: {
+      type: Date,
+      default: null,
+    },
+
+    reviewedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
   },
   {
     timestamps: true,
   }
 );
 
-const ProfessionalProfileModel = mongoose.model(
-  "ProfessionalProfile",
-  professionalProfileSchema
-);
+const ProfessionalProfileModel =
+  mongoose.models.ProfessionalProfile ||
+  mongoose.model("ProfessionalProfile", professionalProfileSchema);
 
 export default ProfessionalProfileModel;

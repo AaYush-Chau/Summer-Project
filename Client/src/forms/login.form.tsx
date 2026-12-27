@@ -1,3 +1,4 @@
+
 import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -36,6 +37,7 @@ export const LoginForm = () => {
 
   useEffect(() => {
     const id = requestAnimationFrame(() => setMounted(true));
+
     return () => cancelAnimationFrame(id);
   }, []);
 
@@ -60,68 +62,121 @@ export const LoginForm = () => {
     mutationFn: login,
 
     onSuccess: async (response) => {
-      const token =
-        response?.data?.accessToken;
+      const token = response?.data?.accessToken;
+      const user = response?.data?.user;
 
-      const user =
-        response?.data?.user;
+      // ==========================================
+      // SAVE AUTHENTICATION DETAILS
+      // ==========================================
 
-      // Save JWT
       if (token) {
-        localStorage.setItem(
-          "access_token",
-          token
-        );
+        localStorage.setItem("access_token", token);
       }
 
-      // Save user details
       if (user) {
-        localStorage.setItem(
-          "user",
-          JSON.stringify(user)
-        );
+        localStorage.setItem("user", JSON.stringify(user));
       }
 
-      // Admin
+      // ==========================================
+      // ADMIN REDIRECT
+      // ==========================================
+
       if (user?.role === "admin") {
-        navigate("/admin/dashboard");
+        navigate("/admin/dashboard", {
+          replace: true,
+        });
+
         return;
       }
 
-      // Customer
+      // ==========================================
+      // CUSTOMER REDIRECT
+      // ==========================================
+
       if (user?.role === "user") {
-        navigate("/");
+        navigate("/", {
+          replace: true,
+        });
+
         return;
       }
 
-      // Service Provider
-      if (user?.role === "provider") {
-        try {
-          // Check whether provider profile exists
-          await getProviderProfile();
+      // ==========================================
+      // SERVICE PROVIDER REDIRECT
+      // ==========================================
 
-          // Profile exists
-          navigate("/professional/dashboard");
-        } catch (error: any) {
-          // Profile does not exist
-          if (error?.response?.status === 404) {
-            navigate("/professional/profile");
+      if (user?.role === "provider") {
+        if (!token) {
+          console.error("Access token is missing.");
+
+          navigate("/professional/profile", {
+            replace: true,
+          });
+
+          return;
+        }
+
+        try {
+          // Fetch provider profile and verification status.
+          const profileResponse = await getProviderProfile();
+
+          const profileData = profileResponse?.data;
+
+          const profile = profileData?.profile;
+
+          const verificationStatus =
+            profileData?.verificationStatus;
+
+          // ==========================================
+          // APPROVED PROVIDER
+          // ==========================================
+
+          if (
+            profile &&
+            verificationStatus === "approved"
+          ) {
+            navigate("/professional/dashboard", {
+              replace: true,
+            });
+
             return;
           }
 
+          // ==========================================
+          // PENDING / REJECTED / NOT SUBMITTED
+          // ==========================================
+
+          navigate("/professional/profile", {
+            replace: true,
+          });
+
+          return;
+
+        } catch (error) {
           console.error(
             "Provider profile check failed:",
             error
           );
+
+          // Never redirect to dashboard if the
+          // provider's verification status is unknown.
+          navigate("/professional/profile", {
+            replace: true,
+          });
+
+          return;
         }
       }
+
+      // ==========================================
+      // UNKNOWN ROLE
+      // ==========================================
+
+      console.error("Unknown account role:", user?.role);
     },
 
     onError: (error: any) => {
-      console.error(
-        "Login error:",
-        error
-      );
+      console.error("Login error:", error);
     },
   });
 
@@ -131,9 +186,15 @@ export const LoginForm = () => {
     mutate(formData);
   };
 
-  // Fade-up helper with stagger delay (ms)
+  // ==========================================
+  // FADE-UP ANIMATION HELPER
+  // ==========================================
+
   const rv = (delay: number, extra = "") => ({
-    style: { transitionDelay: `${delay}ms` } as CSSProperties,
+    style: {
+      transitionDelay: `${delay}ms`,
+    } as CSSProperties,
+
     className: `transition-all duration-700 ease-out motion-reduce:transition-none ${
       mounted
         ? "translate-y-0 opacity-100"
@@ -143,11 +204,23 @@ export const LoginForm = () => {
 
   return (
     <div className="relative min-h-screen overflow-hidden bg-gradient-to-b from-[#F7F4EE] to-white">
+
       {/* Local keyframes */}
       <style>{`
-        @keyframes gs-float { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-8px) } }
-        .gs-float { animation: gs-float 6s ease-in-out infinite; }
-        @media (prefers-reduced-motion: reduce) { .gs-float { animation: none; } }
+        @keyframes gs-float {
+          0%,100% { transform: translateY(0) }
+          50% { transform: translateY(-8px) }
+        }
+
+        .gs-float {
+          animation: gs-float 6s ease-in-out infinite;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          .gs-float {
+            animation: none;
+          }
+        }
       `}</style>
 
       {/* Background decoration */}
@@ -164,30 +237,40 @@ export const LoginForm = () => {
             backgroundSize: "24px 24px",
           }}
         />
+
         <div className="absolute -left-24 -top-24 h-96 w-96 rounded-full bg-[#E3A73A]/20 blur-3xl" />
+
         <div className="absolute -bottom-32 -right-24 h-96 w-96 rounded-full bg-[#F26B5E]/15 blur-3xl" />
+
         <div className="absolute right-1/3 top-10 h-40 w-40 rounded-full border border-[#16233B]/10" />
+
         <div className="absolute bottom-16 left-1/4 h-24 w-24 rounded-full border border-[#E3A73A]/25" />
       </div>
 
       <div className="relative mx-auto grid min-h-screen max-w-6xl items-center gap-12 px-4 py-10 sm:px-6 lg:grid-cols-2 lg:gap-16">
-        {/* Desktop visual (CSS only) */}
+
+        {/* Desktop visual */}
         <div
           aria-hidden
           {...rv(0, "relative hidden lg:block")}
         >
           <div className="relative mx-auto max-w-md">
+
             <div className="gs-float absolute -left-6 -top-6 h-14 w-14 rounded-full bg-[#E3A73A] shadow-lg" />
+
             <div
               className="gs-float absolute -bottom-5 -right-4 h-10 w-10 rounded-full bg-[#F26B5E] shadow-lg"
               style={{ animationDelay: "-3s" }}
             />
 
             <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#16233B] to-[#0F172A] p-8 text-white shadow-2xl">
+
               <div className="absolute -right-16 -top-16 h-56 w-56 rounded-full bg-[#E3A73A]/20 blur-3xl" />
+
               <div className="absolute -bottom-20 -left-16 h-56 w-56 rounded-full bg-[#F26B5E]/15 blur-3xl" />
 
               <div className="relative">
+
                 <p className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.2em] text-[#E3A73A]">
                   <MapPin size={14} />
                   Local · Trusted · Simple
@@ -203,24 +286,44 @@ export const LoginForm = () => {
 
                 {/* Home → Service → Professional */}
                 <div className="relative mt-10">
+
                   <div className="absolute left-[16%] right-[16%] top-6 border-t-2 border-dashed border-white/20" />
+
                   <div className="relative grid grid-cols-3 text-center">
+
                     {[
-                      { icon: Home, label: "Home", bg: "bg-[#E3A73A] text-[#16233B]" },
-                      { icon: Wrench, label: "Service", bg: "bg-[#F26B5E] text-white" },
-                      { icon: ShieldCheck, label: "Trusted Pro", bg: "bg-white text-[#16233B]" },
+                      {
+                        icon: Home,
+                        label: "Home",
+                        bg: "bg-[#E3A73A] text-[#16233B]",
+                      },
+                      {
+                        icon: Wrench,
+                        label: "Service",
+                        bg: "bg-[#F26B5E] text-white",
+                      },
+                      {
+                        icon: ShieldCheck,
+                        label: "Trusted Pro",
+                        bg: "bg-white text-[#16233B]",
+                      },
                     ].map(({ icon: Icon, label, bg }) => (
-                      <div key={label} className="flex flex-col items-center gap-2">
+                      <div
+                        key={label}
+                        className="flex flex-col items-center gap-2"
+                      >
                         <span
                           className={`flex h-12 w-12 items-center justify-center rounded-2xl shadow-lg ring-4 ring-[#16233B] ${bg}`}
                         >
                           <Icon size={22} />
                         </span>
+
                         <span className="text-xs font-medium text-gray-300">
                           {label}
                         </span>
                       </div>
                     ))}
+
                   </div>
                 </div>
               </div>
@@ -235,8 +338,10 @@ export const LoginForm = () => {
             "mx-auto w-full max-w-[460px] rounded-3xl border border-[#16233B]/10 bg-white p-6 shadow-[0_1px_2px_rgba(22,35,59,0.04),0_24px_60px_-20px_rgba(22,35,59,0.22)] sm:p-8"
           )}
         >
+
           {/* Branding */}
           <div {...rv(200)}>
+
             <Link
               to="/"
               className="group inline-flex items-center gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E3A73A]"
@@ -244,6 +349,7 @@ export const LoginForm = () => {
               <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#16233B] text-[#E3A73A] shadow-sm transition-transform duration-300 group-hover:scale-110 motion-reduce:transition-none motion-reduce:group-hover:scale-100">
                 <MapPin size={18} />
               </span>
+
               <span className="text-2xl font-extrabold tracking-tight text-[#16233B]">
                 Sewa<span className="text-[#E3A73A]">Khoj</span>
               </span>
@@ -256,13 +362,13 @@ export const LoginForm = () => {
 
           {/* Title */}
           <div {...rv(300, "mt-7")}>
+
             <h1 className="text-3xl font-bold tracking-tight text-[#16233B]">
               Welcome back
             </h1>
 
             <p className="mt-2 text-sm leading-relaxed text-gray-500">
-              Sign in to find trusted professionals and manage your SewaKhoj
-              services.
+              Sign in to find trusted professionals and manage your SewaKhoj services.
             </p>
           </div>
 
@@ -276,10 +382,12 @@ export const LoginForm = () => {
                 size={18}
                 className="mt-0.5 shrink-0 text-red-500"
               />
+
               <div>
                 <p className="text-sm font-semibold text-red-700">
                   Unable to sign in
                 </p>
+
                 <p className="mt-0.5 text-xs text-red-600">
                   Please check your phone number, password, and account type.
                 </p>
@@ -296,6 +404,7 @@ export const LoginForm = () => {
 
             {/* Phone */}
             <div {...rv(400)}>
+
               <label
                 htmlFor="phone"
                 className="mb-2 block text-sm font-medium text-[#16233B]"
@@ -335,6 +444,7 @@ export const LoginForm = () => {
 
             {/* Account Type */}
             <div {...rv(480)}>
+
               <label
                 htmlFor="role"
                 className="mb-2 block text-sm font-medium text-[#16233B]"
@@ -343,6 +453,7 @@ export const LoginForm = () => {
               </label>
 
               <div className="relative">
+
                 <select
                   {...register("role")}
                   id="role"
@@ -380,6 +491,7 @@ export const LoginForm = () => {
 
             {/* Password */}
             <div {...rv(560)}>
+
               <label
                 htmlFor="password"
                 className="mb-2 block text-sm font-medium text-[#16233B]"
@@ -394,8 +506,6 @@ export const LoginForm = () => {
                     : "border-gray-200 focus-within:border-[#16233B] focus-within:ring-2 focus-within:ring-[#16233B]/10"
                 }`}
               >
-                {/* [&::-ms-reveal]:hidden removes the browser's own built-in
-                    "reveal password" eye (Edge), so only OUR toggle is shown */}
                 <input
                   {...register("password")}
                   id="password"
@@ -405,13 +515,17 @@ export const LoginForm = () => {
                   className="h-full w-full rounded-xl bg-transparent px-4 pr-12 text-sm text-[#16233B] outline-none placeholder:text-gray-400 [&::-ms-reveal]:hidden [&::-ms-clear]:hidden"
                 />
 
-                {/* Hidden password  -> EyeOff icon (crossed eye = hidden)
-                    Visible password -> Eye icon    (open eye = visible) */}
                 <button
                   type="button"
-                  onClick={() => setShowPassword((previous) => !previous)}
+                  onClick={() =>
+                    setShowPassword((previous) => !previous)
+                  }
                   className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-gray-500 transition-colors duration-200 hover:bg-gray-100 hover:text-[#16233B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16233B]/30"
-                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  aria-label={
+                    showPassword
+                      ? "Hide password"
+                      : "Show password"
+                  }
                   aria-pressed={showPassword}
                 >
                   {showPassword ? (
@@ -430,12 +544,20 @@ export const LoginForm = () => {
             </div>
 
             {/* Remember / Forgot */}
-            <div {...rv(640, "flex items-center justify-between text-sm")}>
+            <div
+              {...rv(
+                640,
+                "flex items-center justify-between text-sm"
+              )}
+            >
+
               <label className="group flex cursor-pointer items-center gap-2 text-gray-500">
+
                 <input
                   type="checkbox"
                   className="peer sr-only"
                 />
+
                 <span className="flex h-[18px] w-[18px] items-center justify-center rounded-md border border-gray-300 bg-white text-[#E3A73A] transition-all duration-200 group-hover:border-[#16233B] peer-checked:border-[#16233B] peer-checked:bg-[#16233B] peer-checked:[&>svg]:opacity-100 peer-focus-visible:ring-2 peer-focus-visible:ring-[#16233B]/30">
                   <Check
                     size={13}
@@ -443,6 +565,7 @@ export const LoginForm = () => {
                     className="opacity-0 transition-opacity duration-200"
                   />
                 </span>
+
                 Remember me
               </label>
 
@@ -456,6 +579,7 @@ export const LoginForm = () => {
 
             {/* Sign In */}
             <div {...rv(720)}>
+
               <button
                 type="submit"
                 disabled={isPending}
@@ -466,6 +590,7 @@ export const LoginForm = () => {
                 ) : (
                   <>
                     Sign in
+
                     <ArrowRight
                       size={18}
                       className="text-[#E3A73A] transition-transform duration-300 group-hover:translate-x-1 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0"
@@ -487,6 +612,7 @@ export const LoginForm = () => {
               className="group inline-flex items-center gap-1 rounded font-semibold text-[#16233B] transition-colors duration-200 hover:text-[#F26B5E] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F26B5E]/40"
             >
               Create account
+
               <ArrowRight
                 size={15}
                 className="transition-transform duration-200 group-hover:translate-x-1 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0"

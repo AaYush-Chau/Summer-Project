@@ -34,6 +34,7 @@ import {
 } from "../../api/review.api";
 import type { ReviewRecord } from "../../api/review.api";
 import { readStoredUser, resolveAssetUrl } from "../../api/user.api";
+import { getProviderProfileImageUrl } from "../../api/provider.api";
 
 // Controlled modal component imported from same directory
 import Booking from "../booking/Booking";
@@ -246,21 +247,36 @@ const RatingStars = ({
 
 const ProviderImage = ({
   src,
+  fallbackSrc,
   name,
   rounded = false,
 }: {
   src: string | null;
+  fallbackSrc?: string | null;
   name: string;
   rounded?: boolean;
 }) => {
-  const [failed, setFailed] = useState(false);
+  const [currentSrc, setCurrentSrc] = useState<string | null>(src);
 
-  if (src && !failed) {
+  // Reset the image state when this provider or either URL changes.
+  useEffect(() => {
+    setCurrentSrc(src);
+  }, [src, fallbackSrc]);
+
+  const handleImageError = () => {
+    if (fallbackSrc && currentSrc !== fallbackSrc) {
+      setCurrentSrc(fallbackSrc);
+      return;
+    }
+    setCurrentSrc(null);
+  };
+
+  if (currentSrc) {
     return (
       <img
-        src={src}
+        src={currentSrc}
         alt={`${name} profile photo`}
-        onError={() => setFailed(true)}
+        onError={handleImageError}
         loading="lazy"
         className={`h-full w-full object-cover object-center transition-transform duration-500 ease-out group-hover:scale-105 motion-reduce:transition-none motion-reduce:group-hover:scale-100 ${
           rounded ? "rounded-full" : ""
@@ -759,8 +775,15 @@ const AllReviewsModal = ({
         <div className="flex shrink-0 items-start gap-4 border-b border-gray-100 p-5 sm:p-6">
           <div className="h-12 w-12 shrink-0 overflow-hidden rounded-full border-2 border-[#F7F4EE] bg-[#F7F4EE] shadow-sm sm:h-14 sm:w-14">
             <ProviderImage
-              key={imageSrc ?? "none"}
+              key={provider._id}
               src={imageSrc}
+              fallbackSrc={
+                provider.profileImage?.filename
+                  ? resolveAssetUrl(
+                      `uploads/images/provider/${provider.profileImage.filename}`
+                    )
+                  : null
+              }
               name={name}
               rounded
             />
@@ -883,8 +906,15 @@ const ProviderDetailsModal = ({
         <div className="flex flex-col items-center text-center sm:flex-row sm:items-center sm:gap-5 sm:text-left">
           <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-full border-4 border-[#F7F4EE] bg-[#F7F4EE] shadow-sm sm:h-28 sm:w-28">
             <ProviderImage
-              key={imageSrc ?? "none"}
+              key={provider._id}
               src={imageSrc}
+              fallbackSrc={
+                provider.profileImage?.filename
+                  ? resolveAssetUrl(
+                      `uploads/images/provider/${provider.profileImage.filename}`
+                    )
+                  : null
+              }
               name={name}
               rounded
             />
@@ -1172,12 +1202,10 @@ export default function ServiceProviders() {
   };
 
   const activeName = activeProvider?.userId?.fullname || "Professional";
-  const activeImageSrc = activeProvider
-    ? resolveAssetUrl(
-        activeProvider.profileImage?.filename
-          ? `uploads/images/provider/${activeProvider.profileImage.filename}`
-          : null
-      )
+  // Provider photos are served by the public backend image endpoint.
+  // Use the ProfessionalProfile document ID (provider._id), not the userId.
+  const activeImageSrc = activeProvider?._id
+    ? getProviderProfileImageUrl(activeProvider._id)
     : null;
   const activeEntry = activeProvider ? reviewMap[activeProvider._id] : undefined;
 
@@ -1318,10 +1346,13 @@ export default function ServiceProviders() {
                 AVAILABILITY_STYLES[provider.availability] ??
                 AVAILABILITY_STYLES.Unavailable;
 
-              const filename = provider.profileImage?.filename;
-              const imageSrc = resolveAssetUrl(
-                filename ? `uploads/images/provider/${filename}` : null
-              );
+              // Try the new endpoint first, then the legacy public assets path.
+              const imageSrc = getProviderProfileImageUrl(provider._id);
+              const fallbackImageSrc = provider.profileImage?.filename
+                ? resolveAssetUrl(
+                    `uploads/images/provider/${provider.profileImage.filename}`
+                  )
+                : null;
 
               return (
                 <article
@@ -1332,8 +1363,9 @@ export default function ServiceProviders() {
                   {/* IMAGE */}
                   <div className="relative h-60 overflow-hidden bg-[#F7F4EE] sm:h-64 lg:h-[17rem]">
                     <ProviderImage
-                      key={imageSrc ?? "none"}
+                      key={provider._id}
                       src={imageSrc}
+                      fallbackSrc={fallbackImageSrc}
                       name={name}
                     />
 

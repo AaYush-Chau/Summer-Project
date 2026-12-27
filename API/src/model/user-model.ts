@@ -1,3 +1,4 @@
+
 import mongoose from "mongoose";
 
 const userSchema = new mongoose.Schema(
@@ -34,6 +35,15 @@ const userSchema = new mongoose.Schema(
       type: String,
       enum: ["admin", "user", "provider"],
       default: "user",
+    },
+
+    // Account approval status
+    accountStatus: {
+      type: String,
+      enum: ["pending", "active", "rejected"],
+      default: function (this: { role?: string }) {
+        return this.role === "provider" ? "pending" : "active";
+      },
     },
   },
   {

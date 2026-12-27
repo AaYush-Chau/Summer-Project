@@ -7,6 +7,8 @@ import BookingModel from "../model/booking-model";
 
 import ProfessionalProfileModel from "../model/professional-profile-model";
 
+import UserModel from "../model/user-model";
+
 class BookingController {
   // ==========================================
   // CREATE BOOKING - CUSTOMER
@@ -64,9 +66,7 @@ class BookingController {
         });
       }
 
-      // ==========================================
       // FIND PROFESSIONAL
-      // ==========================================
       const provider =
         await ProfessionalProfileModel.findById(providerId);
 
@@ -77,7 +77,24 @@ class BookingController {
         });
       }
 
-      // Check service match
+      // CHECK PROVIDER APPROVAL
+      if (provider.verificationStatus !== "approved") {
+        return next({
+          code: 403,
+          message: "This professional is not approved yet.",
+        });
+      }
+
+      const providerUser = await UserModel.findById(provider.userId);
+
+      if (!providerUser || providerUser.accountStatus !== "active") {
+        return next({
+          code: 403,
+          message: "This professional account is not active.",
+        });
+      }
+
+      // CHECK SERVICE MATCH
       if (provider.service !== service) {
         return next({
           code: 400,
@@ -86,7 +103,7 @@ class BookingController {
         });
       }
 
-      // Check availability
+      // CHECK AVAILABILITY
       if (provider.availability === "Unavailable") {
         return next({
           code: 400,
@@ -94,15 +111,7 @@ class BookingController {
         });
       }
 
-      // ==========================================
       // CHECK EXISTING PENDING BOOKING
-      // ==========================================
-      //
-      // Customer cannot send another request to
-      // the same provider while a previous request
-      // is still pending.
-      //
-
       const pendingBooking = await BookingModel.findOne({
         customerId: loggedInUser.id,
         providerId: provider._id,
@@ -117,15 +126,7 @@ class BookingController {
         });
       }
 
-      // ==========================================
       // 12-HOUR BOOKING RESTRICTION
-      // ==========================================
-      //
-      // If the same customer has an Accepted or
-      // Rejected booking with the same provider
-      // within the last 12 hours, block booking.
-      //
-
       const twelveHoursAgo = new Date(
         Date.now() - 12 * 60 * 60 * 1000
       );
@@ -164,9 +165,7 @@ class BookingController {
         });
       }
 
-      // ==========================================
-      // CREATE NEW BOOKING
-      // ==========================================
+      // CREATE BOOKING
       const booking = await BookingModel.create({
         customerId: loggedInUser.id,
         providerId: provider._id,
@@ -199,6 +198,7 @@ class BookingController {
     next: NextFunction
   ) => {
     try {
+
       const loggedInUser = req.loggedInUser;
 
       if (!loggedInUser) {
@@ -208,25 +208,55 @@ class BookingController {
         });
       }
 
-      // Find professional profile of logged-in provider
+      // CHECK USER ACCOUNT STATUS
+      const user = await UserModel.findById(loggedInUser.id);
+
+      if (!user) {
+        return next({
+          code: 404,
+          message: "Provider account not found",
+        });
+      }
+
+      if (user.accountStatus !== "active") {
+        return next({
+          code: 403,
+          message: "Your professional account is not approved yet.",
+        });
+      }
+
+      // FIND PROFESSIONAL PROFILE
       const provider =
         await ProfessionalProfileModel.findOne({
           userId: loggedInUser.id,
         });
 
       if (!provider) {
+        console.error(
+          "No professional profile found for user:",
+          loggedInUser.id
+        );
+
         return next({
           code: 404,
           message: "Professional profile not found",
         });
       }
 
-      // Find all bookings sent to this provider
+      if (provider.verificationStatus !== "approved") {
+        return next({
+          code: 403,
+          message: "Your professional profile is awaiting approval.",
+        });
+      }
+
+      // FIND BOOKINGS
       const bookings = await BookingModel.find({
         providerId: provider._id,
       })
         .populate("customerId", "fullname phone")
         .sort({ createdAt: -1 });
+
 
       return res.json({
         data: bookings,
@@ -236,6 +266,7 @@ class BookingController {
         },
       });
     } catch (exception) {
+      console.error("Get provider bookings error:", exception);
       next(exception);
     }
   };
@@ -255,6 +286,16 @@ class BookingController {
         return next({
           code: 401,
           message: "Login required",
+        });
+      }
+
+      // CHECK USER ACCOUNT STATUS
+      const user = await UserModel.findById(loggedInUser.id);
+
+      if (!user || user.accountStatus !== "active") {
+        return next({
+          code: 403,
+          message: "Your professional account is not active.",
         });
       }
 
@@ -284,9 +325,7 @@ class BookingController {
         });
       }
 
-      // ==========================================
       // FIND PROVIDER PROFILE
-      // ==========================================
       const provider =
         await ProfessionalProfileModel.findOne({
           userId: loggedInUser.id,
@@ -299,9 +338,14 @@ class BookingController {
         });
       }
 
-      // ==========================================
+      if (provider.verificationStatus !== "approved") {
+        return next({
+          code: 403,
+          message: "Your professional profile is not approved yet.",
+        });
+      }
+
       // FIND BOOKING
-      // ==========================================
       const booking = await BookingModel.findOne({
         _id: bookingId,
         providerId: provider._id,
@@ -314,18 +358,8 @@ class BookingController {
         });
       }
 
-      // ==========================================
       // UPDATE STATUS
-      // ==========================================
       booking.status = status;
-
-      // ==========================================
-      // SET STATUS CHANGE TIME
-      // ==========================================
-      //
-      // The 12-hour restriction starts when the
-      // provider accepts or rejects the booking.
-      //
 
       if (status === "Accepted" || status === "Rejected") {
         booking.statusChangedAt = new Date();
@@ -363,7 +397,7 @@ class BookingController {
         });
       }
 
-      // Find bookings created by the logged-in customer
+      // FIND CUSTOMER BOOKINGS
       const bookings = await BookingModel.find({
         customerId: loggedInUser.id,
       })
@@ -387,4 +421,3 @@ class BookingController {
 }
 
 export default BookingController;
-

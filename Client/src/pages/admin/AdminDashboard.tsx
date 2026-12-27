@@ -15,11 +15,15 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
+
 import { getAdminDashboard } from "../../api/admin.api";
+import { getProviders } from "../../api/providerAdmin.api";
+
 
 // ==========================================
 // TYPES & CONSTANTS
 // ==========================================
+
 
 interface DashboardData {
   totalUsers: number;
@@ -28,7 +32,9 @@ interface DashboardData {
   totalReviews: number;
 }
 
+
 type DashboardMetricKey = keyof DashboardData;
+
 
 const EMPTY_DATA: DashboardData = {
   totalUsers: 0,
@@ -36,6 +42,7 @@ const EMPTY_DATA: DashboardData = {
   totalBookings: 0,
   totalReviews: 0,
 };
+
 
 const DASHBOARD_METRICS: {
   key: DashboardMetricKey;
@@ -74,6 +81,10 @@ const DASHBOARD_METRICS: {
   },
 ];
 
+
+const PROVIDERS_ROUTE = "/admin/providers";
+
+
 const QUICK_ACTIONS: {
   title: string;
   description: string;
@@ -91,7 +102,7 @@ const QUICK_ACTIONS: {
   {
     title: "View Providers",
     description: "View service providers.",
-    to: "/admin/providers",
+    to: PROVIDERS_ROUTE,
     Icon: UserCheck,
     accent: "#C78C1F",
   },
@@ -111,6 +122,7 @@ const QUICK_ACTIONS: {
   },
 ];
 
+
 const AUTH_STORAGE_KEYS = [
   "access_token",
   "accessToken",
@@ -119,15 +131,20 @@ const AUTH_STORAGE_KEYS = [
   "user",
 ];
 
+
 const LOGIN_ROUTE = "/login";
 const LOGOUT_REDIRECT_DELAY_MS = 1200;
 const EXIT_ANIMATION_MS = 160;
+const PENDING_POLL_MS = 30000;
+const NOTICE_DURATION_MS = 6000;
+
 
 const CHART_HEIGHT = 306;
 const CHART_PLOT_TOP = 36;
 const CHART_PLOT_BOTTOM = 64;
 const CHART_PLOT_HEIGHT =
   CHART_HEIGHT - CHART_PLOT_TOP - CHART_PLOT_BOTTOM;
+
 
 const DASHBOARD_CSS = `
 .sk-dashboard-bg {
@@ -196,20 +213,24 @@ const DASHBOARD_CSS = `
 }
 `;
 
+
 // ==========================================
 // DATA HELPERS
 // ==========================================
+
 
 const toNumber = (value: unknown): number => {
   const number = Number(value);
   return Number.isFinite(number) ? number : 0;
 };
 
+
 const normalizeDashboard = (raw: unknown): DashboardData => {
   const record =
     raw && typeof raw === "object"
       ? (raw as Record<string, unknown>)
       : {};
+
 
   return {
     totalUsers: toNumber(record.totalUsers),
@@ -218,6 +239,34 @@ const normalizeDashboard = (raw: unknown): DashboardData => {
     totalReviews: toNumber(record.totalReviews),
   };
 };
+
+
+// Returns the ids of providers waiting for verification.
+const getPendingIds = (response: unknown): string[] => {
+  const list = Array.isArray(response)
+    ? response
+    : (response as { data?: unknown } | null | undefined)?.data;
+
+
+  if (!Array.isArray(list)) {
+    throw new Error("Unexpected provider list response.");
+  }
+
+
+  return (
+    list as {
+      _id?: string;
+      status?: string;
+      verificationStatus?: string;
+    }[]
+  )
+    .filter(
+      (provider) =>
+        (provider.verificationStatus ?? provider.status) === "pending"
+    )
+    .map((provider) => String(provider._id));
+};
+
 
 const clearClientSession = () => {
   AUTH_STORAGE_KEYS.forEach((key) => {
@@ -229,11 +278,13 @@ const clearClientSession = () => {
     }
   });
 
+
   try {
     localStorage.clear();
   } catch {
     // Storage may be blocked by the browser.
   }
+
 
   try {
     sessionStorage.clear();
@@ -241,8 +292,10 @@ const clearClientSession = () => {
     // Storage may be blocked by the browser.
   }
 
+
   document.cookie.split(";").forEach((cookie) => {
     const name = cookie.split("=")[0]?.trim();
+
 
     if (name) {
       document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
@@ -250,9 +303,83 @@ const clearClientSession = () => {
   });
 };
 
+
 // ==========================================
 // HOOKS
 // ==========================================
+
+
+const usePendingProviders = () => {
+  const [count, setCount] = useState(0);
+  const [notice, setNotice] = useState("");
+  const knownIds = useRef<Set<string> | null>(null);
+
+
+  const refresh = useCallback(async () => {
+    try {
+      const response: unknown = await getProviders();
+      const ids = getPendingIds(response);
+      const known = knownIds.current;
+
+
+      // Only announce requests that arrive after the first check.
+      if (known) {
+        const added = ids.filter((id) => !known.has(id)).length;
+
+
+        if (added > 0) {
+          setNotice(
+            added === 1
+              ? "New provider verification request"
+              : `${added} new provider verification requests`
+          );
+        }
+      }
+
+
+      knownIds.current = new Set(ids);
+      setCount(ids.length);
+    } catch (err) {
+      // Keep the last known count and try again on the next check.
+      console.error("Failed to check pending providers:", err);
+    }
+  }, []);
+
+
+  useEffect(() => {
+    refresh();
+
+
+    const interval = window.setInterval(refresh, PENDING_POLL_MS);
+    window.addEventListener("focus", refresh);
+
+
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [refresh]);
+
+
+  useEffect(() => {
+    if (!notice) {
+      return;
+    }
+
+
+    const timeout = window.setTimeout(
+      () => setNotice(""),
+      NOTICE_DURATION_MS
+    );
+
+
+    return () => window.clearTimeout(timeout);
+  }, [notice]);
+
+
+  return { count, notice, refresh };
+};
+
 
 const usePrefersReducedMotion = () => {
   const [reduce, setReduce] = useState(
@@ -262,6 +389,7 @@ const usePrefersReducedMotion = () => {
       window.matchMedia("(prefers-reduced-motion: reduce)").matches
   );
 
+
   useEffect(() => {
     if (
       typeof window === "undefined" ||
@@ -270,59 +398,75 @@ const usePrefersReducedMotion = () => {
       return;
     }
 
+
     const mediaQuery = window.matchMedia(
       "(prefers-reduced-motion: reduce)"
     );
     const onChange = () => setReduce(mediaQuery.matches);
 
+
     mediaQuery.addEventListener("change", onChange);
+
 
     return () => mediaQuery.removeEventListener("change", onChange);
   }, []);
 
+
   return reduce;
 };
+
 
 const useCountUp = (target: number, enabled: boolean) => {
   const reduceMotion = usePrefersReducedMotion();
   const [value, setValue] = useState(0);
+
 
   useEffect(() => {
     if (!enabled) {
       return;
     }
 
+
     if (reduceMotion) {
       setValue(target);
       return;
     }
 
+
     const duration = 900;
     const start = performance.now();
     let frame = 0;
+
 
     const tick = (now: number) => {
       const progress = Math.min((now - start) / duration, 1);
       const eased = 1 - Math.pow(1 - progress, 3);
 
+
       setValue(Math.round(target * eased));
+
 
       if (progress < 1) {
         frame = requestAnimationFrame(tick);
       }
     };
 
+
     frame = requestAnimationFrame(tick);
+
 
     return () => cancelAnimationFrame(frame);
   }, [target, enabled, reduceMotion]);
 
+
   return value;
 };
+
 
 const useDisclosure = (open: boolean) => {
   const reduceMotion = usePrefersReducedMotion();
   const [rendered, setRendered] = useState(open);
+
 
   useEffect(() => {
     if (open) {
@@ -330,23 +474,28 @@ const useDisclosure = (open: boolean) => {
       return;
     }
 
+
     if (!rendered) {
       return;
     }
+
 
     const timeout = window.setTimeout(
       () => setRendered(false),
       reduceMotion ? 0 : EXIT_ANIMATION_MS
     );
 
+
     return () => window.clearTimeout(timeout);
   }, [open, rendered, reduceMotion]);
+
 
   return {
     visible: open || rendered,
     closing: !open && rendered,
   };
 };
+
 
 const useClickOutside = (
   ref: RefObject<HTMLElement | null>,
@@ -358,11 +507,13 @@ const useClickOutside = (
       return;
     }
 
+
     const handleMouseDown = (event: MouseEvent) => {
       if (ref.current && !ref.current.contains(event.target as Node)) {
         onOutside();
       }
     };
+
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -370,8 +521,10 @@ const useClickOutside = (
       }
     };
 
+
     document.addEventListener("mousedown", handleMouseDown);
     document.addEventListener("keydown", handleKeyDown);
+
 
     return () => {
       document.removeEventListener("mousedown", handleMouseDown);
@@ -380,9 +533,11 @@ const useClickOutside = (
   }, [ref, onOutside, active]);
 };
 
+
 // ==========================================
 // SHARED COMPONENTS
 // ==========================================
+
 
 const Panel = ({
   title,
@@ -410,13 +565,16 @@ const Panel = ({
       )}
     </header>
 
+
     <div className="mt-6">{children}</div>
   </section>
 );
 
+
 // ==========================================
 // HEADER
 // ==========================================
+
 
 const DashboardHeader = ({
   refreshing,
@@ -430,11 +588,15 @@ const DashboardHeader = ({
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
+
   const closeMenu = useCallback(() => setMenuOpen(false), []);
+
 
   useClickOutside(menuRef, closeMenu, menuOpen);
 
+
   const menu = useDisclosure(menuOpen);
+
 
   const now = new Date();
   const today = now.toLocaleDateString("en-US", {
@@ -444,9 +606,11 @@ const DashboardHeader = ({
     year: "numeric",
   });
 
+
   const hour = now.getHours();
   const greeting =
     hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+
 
   return (
     <header className="sk-fade-up mb-8 flex items-start justify-between gap-4">
@@ -455,13 +619,16 @@ const DashboardHeader = ({
           {greeting}, Admin
         </p>
 
+
         <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#16233B] sm:text-3xl">
           Dashboard Overview
         </h1>
 
+
         <p className="mt-1.5 text-sm text-slate-500">
           Monitor and manage your SewaKhoj platform.
         </p>
+
 
         <span className="mt-4 inline-flex max-w-full items-center gap-2 rounded-full border border-slate-200/80 bg-white/80 px-3 py-1.5 text-xs font-medium text-slate-600 shadow-sm">
           <CalendarCheck
@@ -472,6 +639,7 @@ const DashboardHeader = ({
           <span>{today}</span>
         </span>
       </div>
+
 
       <div className="flex shrink-0 items-center gap-2">
         <button
@@ -494,6 +662,7 @@ const DashboardHeader = ({
           <span className="hidden sm:inline">Refresh</span>
         </button>
 
+
         <div className="relative" ref={menuRef}>
           <button
             type="button"
@@ -506,9 +675,11 @@ const DashboardHeader = ({
               A
             </span>
 
+
             <span className="hidden text-sm font-semibold text-[#16233B] sm:inline">
               Admin
             </span>
+
 
             <ChevronDown
               size={14}
@@ -518,6 +689,7 @@ const DashboardHeader = ({
               }`}
             />
           </button>
+
 
           {menu.visible && (
             <div
@@ -532,6 +704,7 @@ const DashboardHeader = ({
                   Administrator
                 </p>
               </div>
+
 
               <button
                 type="button"
@@ -553,9 +726,11 @@ const DashboardHeader = ({
   );
 };
 
+
 // ==========================================
 // TOTALS BAR CHART
 // ==========================================
+
 
 const ChartSkeleton = () => (
   <div
@@ -568,6 +743,7 @@ const ChartSkeleton = () => (
       <div className="sk-shimmer h-7 w-24 rounded-full" />
     </div>
 
+
     <div className="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-3 sm:gap-4">
       <div
         aria-hidden="true"
@@ -578,6 +754,7 @@ const ChartSkeleton = () => (
           <span key={index} className="sk-shimmer ml-auto h-3 w-7" />
         ))}
       </div>
+
 
       <div
         aria-hidden="true"
@@ -596,6 +773,7 @@ const ChartSkeleton = () => (
           ))}
         </div>
 
+
         <div
           className="absolute inset-x-0 flex items-end justify-around gap-2"
           style={{
@@ -611,6 +789,7 @@ const ChartSkeleton = () => (
           ))}
         </div>
 
+
         <div className="absolute inset-x-0 bottom-0 flex h-12 items-end justify-around gap-2">
           {DASHBOARD_METRICS.map((metric) => (
             <span
@@ -623,6 +802,7 @@ const ChartSkeleton = () => (
     </div>
   </div>
 );
+
 
 const MetricTooltip = ({
   title,
@@ -649,6 +829,7 @@ const MetricTooltip = ({
   </span>
 );
 
+
 const TotalsBarChart = ({
   data,
   loading,
@@ -663,20 +844,24 @@ const TotalsBarChart = ({
     value: data[metric.key],
   }));
 
+
   const maximumValue = metrics.reduce(
     (maximum, metric) => Math.max(maximum, metric.value),
     0
   );
+
 
   const chartMaximum = Math.max(
     4,
     Math.ceil(maximumValue / 4) * 4
   );
 
+
   const ticks = Array.from(
     { length: 5 },
     (_, index) => chartMaximum - index * (chartMaximum / 4)
   );
+
 
   return (
     <Panel
@@ -698,6 +883,7 @@ const TotalsBarChart = ({
               </span>
             </div>
 
+
             <span className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-600">
               <span
                 className="h-2 w-2 rounded-full bg-[#C78C1F]"
@@ -706,6 +892,7 @@ const TotalsBarChart = ({
               {metrics.length} metrics
             </span>
           </div>
+
 
           <div className="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-3 sm:gap-4">
             <div
@@ -718,6 +905,7 @@ const TotalsBarChart = ({
                   CHART_PLOT_TOP +
                   (index / 4) * CHART_PLOT_HEIGHT;
 
+
                 return (
                   <span
                     key={`${index}-${tick}`}
@@ -729,6 +917,7 @@ const TotalsBarChart = ({
                 );
               })}
             </div>
+
 
             <div
               className="relative"
@@ -743,6 +932,7 @@ const TotalsBarChart = ({
                     CHART_PLOT_TOP +
                     (index / 4) * CHART_PLOT_HEIGHT;
 
+
                   return (
                     <span
                       key={`${index}-${tick}`}
@@ -756,6 +946,7 @@ const TotalsBarChart = ({
                   );
                 })}
               </div>
+
 
               <div
                 role="list"
@@ -772,10 +963,12 @@ const TotalsBarChart = ({
                   const barHeightPixels =
                     (barHeightPercent / 100) * CHART_PLOT_HEIGHT;
 
+
                   const tooltipBottom = Math.min(
                     barHeightPixels + 10,
                     CHART_PLOT_HEIGHT - 52
                   );
+
 
                   const tooltipAlignment =
                     index === 0
@@ -783,6 +976,7 @@ const TotalsBarChart = ({
                       : index === metrics.length - 1
                         ? "right-0"
                         : "left-1/2 -translate-x-1/2";
+
 
                   return (
                     <div
@@ -802,6 +996,7 @@ const TotalsBarChart = ({
                         {metric.value.toLocaleString()}
                       </span>
 
+
                       <span
                         aria-hidden="true"
                         className="sk-bar-grow absolute inset-x-0 bottom-0 mx-auto w-[56%] max-w-[88px] rounded-t-[11px] shadow-sm transition-[filter,box-shadow] duration-200 group-hover:brightness-110 group-hover:shadow-md motion-reduce:transition-none"
@@ -811,6 +1006,7 @@ const TotalsBarChart = ({
                           animationDelay: `${index * 70}ms`,
                         }}
                       />
+
 
                       <MetricTooltip
                         title={metric.title}
@@ -822,6 +1018,7 @@ const TotalsBarChart = ({
                   );
                 })}
               </div>
+
 
               <div
                 aria-hidden="true"
@@ -844,15 +1041,19 @@ const TotalsBarChart = ({
   );
 };
 
+
 // ==========================================
 // QUICK ACTIONS
 // ==========================================
 
+
 const QuickActions = ({
   onNavigate,
+  pendingCount,
   delay,
 }: {
   onNavigate: (to: string) => void;
+  pendingCount: number;
   delay: number;
 }) => (
   <Panel
@@ -862,54 +1063,92 @@ const QuickActions = ({
   >
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
       {QUICK_ACTIONS.map(
-        ({ title, description, to, Icon, accent }, index) => (
-          <button
-            key={to}
-            type="button"
-            onClick={() => onNavigate(to)}
-            className="sk-fade-up group relative flex min-h-[210px] flex-col items-start overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-5 text-left shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-slate-300 hover:shadow-xl hover:shadow-slate-900/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C78C1F] active:scale-[0.99] motion-reduce:transform-none motion-reduce:transition-none"
-            style={{ animationDelay: `${delay + index * 60}ms` }}
-          >
-            <span
-              className="flex h-11 w-11 items-center justify-center rounded-xl shadow-inner transition-transform duration-300 group-hover:scale-110 motion-reduce:transition-none"
-              style={{
-                backgroundColor: `${accent}16`,
-                color: accent,
-              }}
+        ({ title, description, to, Icon, accent }, index) => {
+          const hasPending = to === PROVIDERS_ROUTE && pendingCount > 0;
+
+
+          return (
+            <button
+              key={to}
+              type="button"
+              onClick={() => onNavigate(to)}
+              className={`sk-fade-up group relative flex min-h-[210px] flex-col items-start overflow-hidden rounded-2xl border bg-white p-5 text-left shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-xl hover:shadow-slate-900/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C78C1F] active:scale-[0.99] motion-reduce:transform-none motion-reduce:transition-none ${
+                hasPending
+                  ? "border-[#F26B5E]/60 ring-2 ring-[#F26B5E]/15"
+                  : "border-slate-200/80 hover:border-slate-300"
+              }`}
+              style={{ animationDelay: `${delay + index * 60}ms` }}
             >
-              <Icon size={20} aria-hidden="true" />
-            </span>
+              {hasPending && (
+                <span
+                  aria-hidden="true"
+                  className="absolute right-4 top-4 inline-flex h-7 min-w-7 items-center justify-center rounded-full bg-[#F26B5E] px-2 text-xs font-bold text-white shadow-md"
+                >
+                  <span className="absolute inset-0 animate-ping rounded-full bg-[#F26B5E] opacity-30 motion-reduce:hidden" />
+                  <span className="relative">
+                    {pendingCount > 99 ? "99+" : pendingCount}
+                  </span>
+                </span>
+              )}
 
-            <h3 className="mt-4 font-semibold text-[#16233B]">{title}</h3>
 
-            <p className="mt-1 flex-1 text-sm leading-6 text-slate-500">
-              {description}
-            </p>
+              <span
+                className="flex h-11 w-11 items-center justify-center rounded-xl shadow-inner transition-transform duration-300 group-hover:scale-110 motion-reduce:transition-none"
+                style={{
+                  backgroundColor: `${accent}16`,
+                  color: accent,
+                }}
+              >
+                <Icon size={20} aria-hidden="true" />
+              </span>
 
-            <span className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-[#D95E52]">
-              Open
-              <ArrowRight
-                size={15}
+
+              <h3 className="mt-4 font-semibold text-[#16233B]">{title}</h3>
+
+
+              <p
+                className={`mt-1 flex-1 text-sm leading-6 ${
+                  hasPending
+                    ? "font-semibold text-[#C23E31]"
+                    : "text-slate-500"
+                }`}
+              >
+                {hasPending
+                  ? `${pendingCount} ${
+                      pendingCount === 1 ? "provider" : "providers"
+                    } waiting for verification.`
+                  : description}
+              </p>
+
+
+              <span className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-[#D95E52]">
+                {hasPending ? "Review now" : "Open"}
+                <ArrowRight
+                  size={15}
+                  aria-hidden="true"
+                  className="transition-transform duration-300 group-hover:translate-x-1.5 motion-reduce:transition-none"
+                />
+              </span>
+
+
+              <span
                 aria-hidden="true"
-                className="transition-transform duration-300 group-hover:translate-x-1.5 motion-reduce:transition-none"
+                className="absolute inset-x-0 bottom-0 h-1 origin-left scale-x-0 transition-transform duration-300 group-hover:scale-x-100 motion-reduce:transition-none"
+                style={{ backgroundColor: accent }}
               />
-            </span>
-
-            <span
-              aria-hidden="true"
-              className="absolute inset-x-0 bottom-0 h-1 origin-left scale-x-0 transition-transform duration-300 group-hover:scale-x-100 motion-reduce:transition-none"
-              style={{ backgroundColor: accent }}
-            />
-          </button>
-        )
+            </button>
+          );
+        }
       )}
     </div>
   </Panel>
 );
 
+
 // ==========================================
 // LOGOUT CONFIRMATION + TOAST
 // ==========================================
+
 
 const LogoutConfirmDialog = ({
   open,
@@ -923,12 +1162,15 @@ const LogoutConfirmDialog = ({
   const { visible, closing } = useDisclosure(open);
   const cancelRef = useRef<HTMLButtonElement>(null);
 
+
   useEffect(() => {
     if (!open) {
       return;
     }
 
+
     cancelRef.current?.focus();
+
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -936,14 +1178,18 @@ const LogoutConfirmDialog = ({
       }
     };
 
+
     document.addEventListener("keydown", handleKeyDown);
+
 
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [open, onCancel]);
 
+
   if (!visible) {
     return null;
   }
+
 
   return (
     <div
@@ -966,6 +1212,7 @@ const LogoutConfirmDialog = ({
           <LogOut size={21} aria-hidden="true" />
         </span>
 
+
         <h2
           id="logout-title"
           className="mt-5 text-lg font-bold tracking-tight text-[#16233B]"
@@ -973,12 +1220,14 @@ const LogoutConfirmDialog = ({
           Log out?
         </h2>
 
+
         <p
           id="logout-description"
           className="mt-2 text-sm leading-6 text-slate-500"
         >
           You will need to sign in again to access the admin dashboard.
         </p>
+
 
         <div className="mt-7 flex justify-end gap-3">
           <button
@@ -989,6 +1238,7 @@ const LogoutConfirmDialog = ({
           >
             Cancel
           </button>
+
 
           <button
             type="button"
@@ -1002,6 +1252,7 @@ const LogoutConfirmDialog = ({
     </div>
   );
 };
+
 
 const Toast = ({ message }: { message: string }) => (
   <div
@@ -1017,9 +1268,11 @@ const Toast = ({ message }: { message: string }) => (
   </div>
 );
 
+
 // ==========================================
 // STAT CARDS
 // ==========================================
+
 
 const StatCard = ({
   title,
@@ -1038,6 +1291,7 @@ const StatCard = ({
 }) => {
   const display = useCountUp(value, !loading);
 
+
   return (
     <article
       className="sk-fade-up group relative overflow-hidden rounded-3xl border border-white/80 bg-white p-5 shadow-lg shadow-slate-900/5 ring-1 ring-slate-900/[0.03] transition-all duration-300 hover:-translate-y-1 hover:shadow-xl hover:shadow-slate-900/10 motion-reduce:transform-none motion-reduce:transition-none sm:p-6"
@@ -1054,15 +1308,18 @@ const StatCard = ({
         }}
       />
 
+
       <span
         aria-hidden="true"
         className="pointer-events-none absolute -right-10 -top-10 h-32 w-32 rounded-full opacity-[0.06] blur-2xl transition-transform duration-500 group-hover:scale-125 motion-reduce:transition-none"
         style={{ backgroundColor: accent }}
       />
 
+
       <div className="relative flex items-start justify-between gap-4">
         <div className="min-w-0">
           <p className="text-sm font-medium text-slate-500">{title}</p>
+
 
           {loading ? (
             <div
@@ -1075,6 +1332,7 @@ const StatCard = ({
             </p>
           )}
         </div>
+
 
         <span
           className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl shadow-inner transition-transform duration-300 group-hover:scale-105 motion-reduce:transition-none"
@@ -1090,12 +1348,15 @@ const StatCard = ({
   );
 };
 
+
 // ==========================================
 // MAIN COMPONENT
 // ==========================================
 
+
 const AdminDashboard = () => {
   const navigate = useNavigate();
+
 
   const [data, setData] = useState<DashboardData>(EMPTY_DATA);
   const [loading, setLoading] = useState(true);
@@ -1103,8 +1364,17 @@ const AdminDashboard = () => {
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [toast, setToast] = useState("");
 
+
+  const {
+    count: pendingCount,
+    notice: pendingNotice,
+    refresh: refreshPending,
+  } = usePendingProviders();
+
+
   const inFlight = useRef(false);
   const logoutTimer = useRef<number | undefined>(undefined);
+
 
   useEffect(() => {
     return () => {
@@ -1114,18 +1384,23 @@ const AdminDashboard = () => {
     };
   }, []);
 
+
   const loadDashboard = useCallback(async () => {
     if (inFlight.current) {
       return;
     }
 
+
     inFlight.current = true;
+
 
     try {
       setLoading(true);
       setError("");
 
+
       const response = await getAdminDashboard();
+
 
       if (response.status === true) {
         setData(normalizeDashboard(response.data));
@@ -1140,6 +1415,7 @@ const AdminDashboard = () => {
           | undefined
       )?.response?.data?.message;
 
+
       setError(message || "Unable to connect to the admin API.");
     } finally {
       inFlight.current = false;
@@ -1147,43 +1423,58 @@ const AdminDashboard = () => {
     }
   }, []);
 
+
   useEffect(() => {
     loadDashboard();
   }, [loadDashboard]);
+
+
+  const handleRefresh = useCallback(() => {
+    loadDashboard();
+    refreshPending();
+  }, [loadDashboard, refreshPending]);
+
 
   const performLogout = useCallback(() => {
     clearClientSession();
     setConfirmLogout(false);
     setToast("You have been logged out.");
 
+
     logoutTimer.current = window.setTimeout(() => {
       window.location.replace(LOGIN_ROUTE);
     }, LOGOUT_REDIRECT_DELAY_MS);
   }, []);
 
+
   const openLogoutConfirm = useCallback(() => {
     setConfirmLogout(true);
   }, []);
 
+
   const cancelLogout = useCallback(() => {
     setConfirmLogout(false);
   }, []);
+
 
   const goTo = useCallback(
     (to: string) => navigate(to),
     [navigate]
   );
 
+
   return (
     <main className="sk-dashboard-bg min-h-screen overflow-x-hidden px-4 py-7 sm:px-6 sm:py-10">
       <style>{DASHBOARD_CSS}</style>
 
+
       <div className="relative z-10 mx-auto max-w-7xl">
         <DashboardHeader
           refreshing={loading}
-          onRefresh={loadDashboard}
+          onRefresh={handleRefresh}
           onLogout={openLogoutConfirm}
         />
+
 
         {error && (
           <div
@@ -1197,6 +1488,7 @@ const AdminDashboard = () => {
                 className="mt-0.5 shrink-0 text-rose-500"
               />
 
+
               <div>
                 <p className="text-sm font-semibold text-rose-800">
                   Unable to load dashboard
@@ -1204,6 +1496,7 @@ const AdminDashboard = () => {
                 <p className="mt-0.5 text-sm text-rose-700">{error}</p>
               </div>
             </div>
+
 
             <button
               type="button"
@@ -1223,6 +1516,7 @@ const AdminDashboard = () => {
           </div>
         )}
 
+
         <section
           aria-label="Platform statistics"
           className="grid gap-4 sm:grid-cols-2 sm:gap-5 xl:grid-cols-4"
@@ -1240,14 +1534,21 @@ const AdminDashboard = () => {
           ))}
         </section>
 
+
         <div className="mt-6">
           <TotalsBarChart data={data} loading={loading} delay={180} />
         </div>
 
+
         <div className="mt-6">
-          <QuickActions onNavigate={goTo} delay={260} />
+          <QuickActions
+            onNavigate={goTo}
+            pendingCount={pendingCount}
+            delay={260}
+          />
         </div>
       </div>
+
 
       <LogoutConfirmDialog
         open={confirmLogout}
@@ -1255,9 +1556,13 @@ const AdminDashboard = () => {
         onConfirm={performLogout}
       />
 
-      {toast && <Toast message={toast} />}
+
+      {(toast || pendingNotice) && (
+        <Toast message={toast || pendingNotice} />
+      )}
     </main>
   );
 };
+
 
 export default AdminDashboard;
