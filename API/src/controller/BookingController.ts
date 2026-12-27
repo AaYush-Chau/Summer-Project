@@ -1,4 +1,3 @@
-
 import { type Response, type NextFunction } from "express";
 
 import { type AuthRequest } from "../types/Request";
@@ -8,6 +7,8 @@ import BookingModel from "../model/booking-model";
 import ProfessionalProfileModel from "../model/professional-profile-model";
 
 import UserModel from "../model/user-model";
+
+import { withPayments } from "../utils/withPayments";
 
 class BookingController {
   // ==========================================
@@ -198,7 +199,6 @@ class BookingController {
     next: NextFunction
   ) => {
     try {
-
       const loggedInUser = req.loggedInUser;
 
       if (!loggedInUser) {
@@ -256,7 +256,6 @@ class BookingController {
       })
         .populate("customerId", "fullname phone")
         .sort({ createdAt: -1 });
-
 
       return res.json({
         data: bookings,
@@ -408,7 +407,8 @@ class BookingController {
         .sort({ createdAt: -1 });
 
       return res.json({
-        data: bookings,
+        // Includes the paid breakdown (service amount, fee and total)
+        data: await withPayments(bookings),
         message: "Customer bookings fetched successfully",
         meta: {
           count: bookings.length,
