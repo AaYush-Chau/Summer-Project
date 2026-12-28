@@ -1,4 +1,3 @@
-
 const requiredEnv = (name: string): string => {
   const value = process.env[name];
 
@@ -10,11 +9,12 @@ const requiredEnv = (name: string): string => {
 };
 
 const commissionRate = Number(
-  process.env.PAYMENT_COMMISSION_RATE ?? 8
+  process.env.PAYMENT_COMMISSION_RATE ?? 10
 );
 
-const customerFee = Number(
-  process.env.PAYMENT_CUSTOMER_FEE ?? 30
+// Customer service fee as a PERCENTAGE of the service price
+const customerFeeRate = Number(
+  process.env.PAYMENT_CUSTOMER_FEE_RATE ?? 10
 );
 
 if (
@@ -25,8 +25,12 @@ if (
   throw new Error("Invalid PAYMENT_COMMISSION_RATE.");
 }
 
-if (!Number.isFinite(customerFee) || customerFee < 0) {
-  throw new Error("Invalid PAYMENT_CUSTOMER_FEE.");
+if (
+  !Number.isFinite(customerFeeRate) ||
+  customerFeeRate < 0 ||
+  customerFeeRate > 100
+) {
+  throw new Error("Invalid PAYMENT_CUSTOMER_FEE_RATE.");
 }
 
 export const paymentConfig = {
@@ -40,5 +44,5 @@ export const paymentConfig = {
   clientUrl: requiredEnv("CLIENT_URL"),
 
   commissionRate,
-  customerFee,
+  customerFeeRate,
 };

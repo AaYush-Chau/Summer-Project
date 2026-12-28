@@ -1,4 +1,3 @@
-
 import mongoose from "mongoose";
 import { randomUUID } from "crypto";
 import { type Response } from "express";
@@ -98,8 +97,10 @@ export const initiatePayment = async (
 
     // Convert NPR amounts into paisa.
     const serviceAmountPaisa = toPaisa(serviceAmount);
-    const customerFeePaisa = toPaisa(
-      paymentConfig.customerFee
+
+    // Customer service fee: percentage of the service price.
+    const customerFeePaisa = Math.round(
+      (serviceAmountPaisa * paymentConfig.customerFeeRate) / 100
     );
 
     const commissionRate = paymentConfig.commissionRate;
@@ -132,17 +133,20 @@ export const initiatePayment = async (
         });
       }
 
-      // Verify that the existing payment amounts match.
+      // Bring an unfinished demo payment up to the current amounts.
       if (
         payment.serviceAmount !== serviceAmountPaisa ||
         payment.customerFee !== customerFeePaisa ||
-        payment.totalAmount !== totalAmountPaisa
+        payment.totalAmount !== totalAmountPaisa ||
+        payment.commissionAmount !== commissionAmountPaisa
       ) {
-        return res.status(409).json({
-          success: false,
-          message:
-            "Payment amounts have changed. Please contact support.",
-        });
+        payment.serviceAmount = serviceAmountPaisa;
+        payment.customerFee = customerFeePaisa;
+        payment.totalAmount = totalAmountPaisa;
+        payment.commissionRate = commissionRate;
+        payment.commissionAmount = commissionAmountPaisa;
+        payment.providerAmount = providerAmountPaisa;
+        await payment.save();
       }
     } else {
       try {
@@ -207,7 +211,6 @@ export const initiatePayment = async (
     });
   }
 };
-
 
 // STEP 2: SIMULATE SUCCESSFUL PAYMENT
 export const completeDummyPayment = async (
@@ -387,7 +390,6 @@ export const completeDummyPayment = async (
     });
   }
 };
-
 
 // STEP 3: SIMULATE FAILED PAYMENT
 export const failDummyPayment = async (

@@ -252,10 +252,13 @@ const resolveProviderName = (
   booking.providerId?.email ||
   "Professional";
 const resolveProviderAvatar = (booking: Booking): string | null => {
-  const filename = booking.providerId?.profileImage?.filename;
-  return resolveAssetUrl(
-    filename ? `uploads/images/provider/${filename}` : null
-  );
+  const provider = booking.providerId;
+
+  if (!provider?._id || !provider.profileImage?.filename) {
+    return null;
+  }
+
+  return `${API_BASE_URL}/provider/${provider._id}/image`;
 };
 const ratingLabel = (rating: number): string =>
   RATING_LABELS[Math.round(rating)] ?? "";
